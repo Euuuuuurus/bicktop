@@ -1,0 +1,575 @@
+use super::*;
+
+impl<'a> Painter<'a> {
+    pub(super) fn draw_tile_canvas(
+        &self,
+        model: &RenderModel<'_>,
+        _left_right: f32,
+    ) -> Result<(), String> {
+        let grid = model.geometry.grid;
+        let tiles = &model.tile_board.tiles;
+        let current_board: &TileBoard = model.tile_board.as_ref();
+        let mut base_layout = grid.grouped_layout(current_board);
+        if let Some(folder_id) = model.expanded_tile_folder {
+            bicktop_core::apply_expanded_tile_folder(
+                &mut base_layout,
+                current_board,
+                folder_id,
+                model.tile_folder_expand_progress,
+                grid.tile_gap_dip,
+            );
+        }
+        let active_drag = model.active_tile_drag.as_ref().filter(|drag| {
+            current_board
+                .tiles
+                .get(drag.source_index)
+                .is_some_and(|tile| tile.id == drag.source_tile_id)
+        });
+        let active_group_drag = model
+            .active_group_drag
+            .as_ref()
+            .filter(|_| active_drag.is_none())
+            .filter(|drag| {
+                current_board
+                    .groups
+                    .iter()
+                    .any(|group| group.id == drag.source_group_id)
+            });
+        let mut drag_from_board: Option<TileBoard> = None;
+        let mut drag_to_board: Option<TileBoard> = None;
+        if let Some(drag) = active_drag {
+            drag_from_board = Some(board_for_drag_target(
+                current_board,
+                drag.source_index,
+                &drag.source_tile_id,
+                drag.previous_target.as_ref(),
+            ));
+            drag_to_board = Some(board_for_drag_target(
+                current_board,
+                drag.source_index,
+                &drag.source_tile_id,
+                drag.target.as_ref(),
+            ));
+        }
+        if let Some(drag) = active_group_drag {
+            let mut target_board = current_board.clone();
+            if let Some(target) = drag.target.as_ref() {
+                let _ = apply_group_drag_target(&mut target_board, &drag.source_group_id, target);
+            }
+            drag_to_board = Some(target_board);
+        }
+        let from_board = drag_from_board.as_ref().unwrap_or(current_board);
+        let display_board = drag_to_board.as_ref().unwrap_or(current_board);
+        let from_layout_owned = active_drag.map(|_| grid.grouped_layout(from_board));
+        let target_layout_owned = (active_drag.is_some() || active_group_drag.is_some())
+            .then(|| grid.grouped_layout(display_board));
+        let from_layout = from_layout_owned.as_ref().unwrap_or(&base_layout);
+        let layout = target_layout_owned.as_ref().unwrap_or(&base_layout);
+        let reorder_progress = active_drag.map_or_else(
+            || {
+                if active_group_drag.is_some() {
+                    0.0
+                } else {
+                    1.0
+                }
+            },
+            |drag| Easing::Standard.apply_clamped(drag.reorder_progress()),
+        );
+        let from_rects = grouped_rects_by_tile_id(from_board, from_layout);
+        let from_headers: HashMap<&str, GridRect> = from_layout
+            .groups
+            .iter()
+            .map(|group| (group.group_id.as_str(), group.header_rect))
+            .collect();
+        let original_indices: HashMap<&str, usize> = current_board
+            .tiles
+            .iter()
+            .enumerate()
+            .map(|(index, tile)| (tile.id.as_str(), index))
+            .collect();
+
+        let clip = rect(
+            grid.viewport_left,
+            grid.grid_top,
+            grid.viewport_right,
+            grid.grid_bottom,
+        );
+        // SAFETY: The target is live and every PushAxisAlignedClip is paired
+        // with PopAxisAlignedClip before returning, including error paths.
+        unsafe {
+            self.target
+                .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+        let mut draw_result = Ok(());
+        for (group_index, group) in layout.groups.iter().enumerate() {
+            let start_rect = from_headers
+                .get(group.group_id.as_str())
+                .copied()
+                .unwrap_or(group.header_rect);
+            let header_rect =
+                interpolate_grid_rect(start_rect, group.header_rect, reorder_progress);
+            let header = grid_rect_to_window(grid, header_rect, model.scroll);
+            if header.bottom <= grid.grid_top || header.top >= grid.grid_bottom {
+                continue;
+            }
+            let group_is_dragging =
+                active_group_drag.is_some_and(|drag| drag.source_group_id == group.group_id);
+            let header_opacity = if group_is_dragging { 0.46 } else { 1.0 };
+            draw_result = self.with_opacity(header_opacity, || {
+                self.draw_group_header(
+                    group,
+                    group_index,
+                    header,
+                    model.hovered_group_header == Some(group_index),
+                    group_is_dragging || model.hovered_group_header == Some(group_index),
+                )
+            });
+            if draw_result.is_ok() && model.rename_group == Some(group.group_id.as_str()) {
+                draw_result = self.draw_rename_overlay(header, model.rename_text.unwrap_or(""));
+            }
+            if draw_result.is_err() {
+                break;
+            }
+        }
+
+        let settling_tile_id = model
+            .tile_drag_settle
+            .as_ref()
+            .filter(|_| active_drag.is_none())
+            .map(|settle| settle.tile_id.as_str());
+        for placement in &layout.placements {
+            if draw_result.is_err() {
+                break;
+            }
+            let Some(display_tile) = display_board.tiles.get(placement.tile_index) else {
+                continue;
+            };
+            let Some(&tile_index) = original_indices.get(display_tile.id.as_str()) else {
+                continue;
+            };
+            let Some(tile) = tiles.get(tile_index) else {
+                continue;
+            };
+            if active_drag.is_some_and(|drag| drag.source_tile_id == tile.id)
+                || settling_tile_id == Some(tile.id.as_str())
+            {
+                continue;
+            }
+            let start_rect = from_rects
+                .get(display_tile.id.as_str())
+                .copied()
+                .unwrap_or(placement.rect);
+            let drag_rect = interpolate_grid_rect(start_rect, placement.rect, reorder_progress);
+            let size_transition_visual = if active_drag.is_none() && active_group_drag.is_none() {
+                model
+                    .size_transition
+                    .as_deref()
+                    .map(|transition| transition.visual_for(&tile.id, placement.rect))
+            } else {
+                None
+            };
+            let placement_rect =
+                size_transition_visual.map_or(drag_rect, |transition| transition.rect);
+            let affected_transition = model
+                .size_transition
+                .as_deref()
+                .filter(|transition| transition.affected_ids().contains(&tile.id))
+                .zip(size_transition_visual);
+            let reveal = model.reveal_for(&tile.id, tile_index);
+            if reveal.opacity <= 0.001 {
+                continue;
+            }
+            let mut bounds = grid_rect_to_window(grid, placement_rect, model.scroll);
+            let reveal_offset = reveal.offset_dip * self.scale;
+            bounds.top += reveal_offset;
+            bounds.bottom += reveal_offset;
+            if bounds.bottom <= grid.grid_top || bounds.top >= grid.grid_bottom {
+                continue;
+            }
+            let visual = self.canvas_tile_visual(model, tile, tile_index, bounds, true);
+            let (press_scale, press_shadow) = model.press_scale_for_tile(&tile.id);
+            let group_drag_opacity = if active_group_drag
+                .is_some_and(|drag| drag.source_group_id == display_tile.group)
+            {
+                0.46
+            } else {
+                1.0
+            };
+            draw_result = self.with_opacity(reveal.opacity * group_drag_opacity, || {
+                if let Some((transition, size_visual)) = affected_transition {
+                    let from_tile = transition.from_tile(&tile.id).unwrap_or(tile);
+                    self.draw_canvas_tile_size_transition(
+                        tile,
+                        from_tile,
+                        tile_index,
+                        visual,
+                        size_visual,
+                    )
+                } else if (press_scale - 1.0).abs() > 0.0001 {
+                    self.draw_lifted_canvas_tile(
+                        tile,
+                        tile_index,
+                        visual,
+                        press_scale,
+                        press_shadow,
+                    )
+                } else {
+                    self.draw_canvas_tile(tile, tile_index, visual, 1.0)
+                }
+            });
+            if draw_result.is_ok() && model.rename_tile == Some(tile_index) {
+                draw_result = self.with_opacity(reveal.opacity, || {
+                    self.draw_rename_overlay(bounds, model.rename_text.unwrap_or(""))
+                });
+            }
+        }
+
+        if draw_result.is_ok()
+            && let Some(drag) = active_drag
+            && let Some(target) = drag.target.as_ref()
+        {
+            if target.is_new_group() {
+                if let Some(source_position) = display_board
+                    .tiles
+                    .iter()
+                    .position(|tile| tile.id == drag.source_tile_id)
+                    && let Some(group) = layout
+                        .groups
+                        .iter()
+                        .find(|group| group.tile_indices.contains(&source_position))
+                {
+                    let bar = grid_rect_to_window(grid, group.header_rect, model.scroll);
+                    self.draw_accent_drop_bar(bar);
+                }
+            } else {
+                let indicator_grid = layout
+                    .placements
+                    .iter()
+                    .find_map(|placement| {
+                        let tile = display_board.tiles.get(placement.tile_index)?;
+                        (tile.id == drag.source_tile_id).then_some(placement.rect)
+                    })
+                    .or_else(|| {
+                        layout
+                            .groups
+                            .iter()
+                            .find(|group| group.group_id == target.group_id)
+                            .map(|group| group.header_rect)
+                    });
+                if let Some(indicator_grid) = indicator_grid {
+                    let indicator = grid_rect_to_window(grid, indicator_grid, model.scroll);
+                    if target.merge_into_folder {
+                        self.round_rect(
+                            indicator,
+                            self.px(6.0),
+                            fade(self.accent, 0.24),
+                            fade(TEXT_PRIMARY, 0.92),
+                            self.px(2.5).max(2.0),
+                        );
+                        let _ =
+                            self.text_center("合并为文件夹", SMALL_BOLD, TEXT_PRIMARY, indicator);
+                    } else {
+                        self.draw_drag_insertion_indicator(indicator);
+                    }
+                }
+            }
+        }
+
+        if draw_result.is_ok()
+            && active_drag.is_none()
+            && active_group_drag.is_none()
+            && let Some(drawer) = layout.expanded_folder.as_ref()
+        {
+            draw_result = self.draw_expanded_tile_folder_drawer(model, grid, drawer);
+        }
+
+        if draw_result.is_ok() && model.import_mode {
+            draw_result = self.draw_import_mode_banner(grid);
+        }
+
+        if draw_result.is_ok()
+            && let Some(drag) = active_group_drag
+            && let Some(target) = drag.target.as_ref()
+            && let Some(group) = layout
+                .groups
+                .iter()
+                .find(|group| group.group_id == target.group_id)
+        {
+            let y = if target.after {
+                group
+                    .content_bottom
+                    .max(group.header_rect.y + group.header_rect.height)
+            } else {
+                group.header_rect.y
+            };
+            let bar_grid = GridRect {
+                x: group.header_rect.x,
+                y,
+                width: group.header_rect.width,
+                height: 0.0,
+            };
+            self.draw_accent_drop_bar(grid_rect_to_window(grid, bar_grid, model.scroll));
+        }
+
+        if draw_result.is_ok()
+            && let Some(drag) = active_group_drag
+        {
+            let pointer_x = grid.grid_left + drag.pointer_viewport_dip.0 * grid.scale;
+            let pointer_y = grid.grid_top + drag.pointer_viewport_dip.1 * grid.scale;
+            let half_width = self.px(72.0);
+            let half_height = self.px(15.0);
+            let overlay = rect(
+                pointer_x - half_width,
+                pointer_y - half_height,
+                pointer_x + half_width,
+                pointer_y + half_height,
+            );
+            let title = current_board
+                .groups
+                .iter()
+                .find(|group| group.id == drag.source_group_id)
+                .map(|group| group.title.as_str())
+                .filter(|title| !title.is_empty())
+                .unwrap_or("命名组");
+            self.round_rect(
+                overlay,
+                self.px(4.0),
+                fade(color(20, 55, 67), 0.96),
+                fade(self.accent, 0.92),
+                self.px(1.5).max(1.0),
+            );
+            draw_result = self.text_center(title, SMALL_BOLD, TEXT_PRIMARY, overlay);
+        }
+
+        if draw_result.is_ok()
+            && let Some(drag) = active_drag
+            && let Some(&tile_index) = original_indices.get(drag.source_tile_id.as_str())
+            && let Some(tile) = tiles.get(tile_index)
+        {
+            let origin = drag.floating_viewport_origin_dip();
+            let bounds = rect(
+                grid.grid_left + origin.0 * grid.scale,
+                grid.grid_top + origin.1 * grid.scale,
+                grid.grid_left + (origin.0 + drag.size_dip.0) * grid.scale,
+                grid.grid_top + (origin.1 + drag.size_dip.1) * grid.scale,
+            );
+            if bounds.bottom > grid.grid_top
+                && bounds.top < grid.grid_bottom
+                && bounds.right > grid.grid_left
+                && bounds.left < grid.grid_left + grid.grid_width
+            {
+                let visual = self.canvas_tile_visual(model, tile, tile_index, bounds, false);
+                draw_result = self.draw_lifted_canvas_tile(tile, tile_index, visual, 1.05, 1.0);
+            }
+        }
+
+        if draw_result.is_ok()
+            && active_drag.is_none()
+            && let Some(settle) = model.tile_drag_settle.as_ref()
+            && let Some(&tile_index) = original_indices.get(settle.tile_id.as_str())
+            && let Some(tile) = tiles.get(tile_index)
+            && let Some(placement) = layout.placements.iter().find(|placement| {
+                display_board
+                    .tiles
+                    .get(placement.tile_index)
+                    .is_some_and(|candidate| candidate.id == settle.tile_id)
+            })
+        {
+            let progress = Easing::Standard.apply_clamped(settle.progress());
+            let destination = placement.rect;
+            let start = GridRect {
+                x: settle.from_origin_absolute_dip.0,
+                y: settle.from_origin_absolute_dip.1,
+                width: destination.width,
+                height: destination.height,
+            };
+            let settle_rect = interpolate_grid_rect(start, destination, progress);
+            let bounds = grid_rect_to_window(grid, settle_rect, model.scroll);
+            if bounds.bottom > grid.grid_top && bounds.top < grid.grid_bottom {
+                let visual = self.canvas_tile_visual(model, tile, tile_index, bounds, false);
+                let scale_factor = 1.0 + (1.0 - progress) * 0.05;
+                draw_result = self.draw_lifted_canvas_tile(
+                    tile,
+                    tile_index,
+                    visual,
+                    scale_factor,
+                    1.0 - progress,
+                );
+            }
+        }
+
+        // SAFETY: Balances the successful PushAxisAlignedClip above.
+        unsafe {
+            self.target.PopAxisAlignedClip();
+        }
+        draw_result?;
+
+        if tiles.is_empty() {
+            let padding = self.px(22.0);
+            let left = grid.viewport_left + padding;
+            let right = (grid.viewport_right - padding).max(left + self.px(1.0));
+            let center_top = grid.grid_top + (grid.grid_bottom - grid.grid_top) * 0.42;
+            self.text_center(
+                "暂无磁贴",
+                QUIET_HEADING,
+                TEXT_MUTED,
+                rect(left, center_top, right, center_top + self.px(30.0)),
+            )?;
+        } else {
+            self.draw_tile_scrollbar(model)?;
+        }
+
+        Ok(())
+    }
+
+    fn draw_tile_scrollbar(&self, model: &RenderModel<'_>) -> Result<(), String> {
+        let Some(scrollbar) = model.canvas_scrollbar else {
+            return Ok(());
+        };
+        let opacity = model.canvas_scrollbar_opacity.clamp(0.0, 1.0);
+        if opacity <= 0.01 {
+            return Ok(());
+        }
+        let width = if model.canvas_scrollbar_expanded {
+            self.px(bicktop_core::SCROLLBAR_HOVER_WIDTH_DIP)
+        } else {
+            scrollbar.track_right - scrollbar.track_left
+        }
+        .max(2.0);
+        let right = scrollbar.track_right;
+        let left = (right - width).max(scrollbar.hit_left);
+        let track = rect(left, scrollbar.track_top, right, scrollbar.track_bottom);
+        let thumb_top = scrollbar.thumb_top_px(model.scroll);
+        let thumb_bottom = thumb_top + scrollbar.thumb_height_px();
+        let thumb = rect(left, thumb_top, right, thumb_bottom);
+        let radius = width * 0.5;
+        self.round_rect(
+            track,
+            radius,
+            fade(TEXT_PRIMARY, 0.08 * opacity),
+            fade(TEXT_PRIMARY, 0.0),
+            0.0,
+        );
+        self.round_rect(
+            thumb,
+            radius,
+            fade(
+                if model.canvas_scrollbar_expanded {
+                    self.accent
+                } else {
+                    TEXT_PRIMARY
+                },
+                (if model.canvas_scrollbar_expanded {
+                    0.78
+                } else {
+                    0.42
+                }) * opacity,
+            ),
+            fade(TEXT_PRIMARY, 0.0),
+            0.0,
+        );
+        Ok(())
+    }
+
+    pub(super) fn draw_group_header(
+        &self,
+        group: &bicktop_core::GroupBand,
+        group_index: usize,
+        bounds: D2D_RECT_F,
+        hovered: bool,
+        show_grip: bool,
+    ) -> Result<(), String> {
+        if group.collapsed {
+            self.round_rect(
+                bounds,
+                self.px(4.0),
+                fade(SURFACE, if hovered { 0.82 } else { 0.62 }),
+                fade(OUTLINE_HOVER, if hovered { 0.72 } else { 0.38 }),
+                self.px(1.0),
+            );
+        }
+        let center_y = (bounds.top + bounds.bottom) * 0.5;
+        let chevron_x = bounds.left + self.px(13.0);
+        if group.collapsed {
+            self.line(
+                chevron_x - self.px(2.0),
+                center_y - self.px(4.0),
+                chevron_x + self.px(3.0),
+                center_y,
+                TEXT_SECONDARY,
+                self.px(1.5),
+            );
+            self.line(
+                chevron_x + self.px(3.0),
+                center_y,
+                chevron_x - self.px(2.0),
+                center_y + self.px(4.0),
+                TEXT_SECONDARY,
+                self.px(1.5),
+            );
+        } else {
+            self.line(
+                chevron_x - self.px(4.0),
+                center_y - self.px(2.0),
+                chevron_x,
+                center_y + self.px(2.0),
+                TEXT_SECONDARY,
+                self.px(1.5),
+            );
+            self.line(
+                chevron_x,
+                center_y + self.px(2.0),
+                chevron_x + self.px(4.0),
+                center_y - self.px(2.0),
+                TEXT_SECONDARY,
+                self.px(1.5),
+            );
+        }
+        let title_left = bounds.left + self.px(26.0);
+        let title_right = bounds.right - self.px(if show_grip { 34.0 } else { 10.0 });
+        let title = if group.title.is_empty() {
+            if hovered { "命名组" } else { "" }
+        } else {
+            group.title.as_str()
+        };
+        let title_color = if group.collapsed && !hovered {
+            fade(TEXT_PRIMARY, 0.54)
+        } else {
+            fade(
+                TEXT_PRIMARY,
+                bicktop_core::tile_style::GROUP_HEADER_TEXT_OPACITY,
+            )
+        };
+        self.text_left(
+            title,
+            TextSpec::ui(
+                bicktop_core::tile_style::GROUP_HEADER_FONT_DIP,
+                WEIGHT_NORMAL,
+            ),
+            title_color,
+            rect(
+                title_left,
+                bounds.top,
+                title_right.max(title_left + self.px(24.0)),
+                bounds.bottom,
+            ),
+        )?;
+        if show_grip {
+            let grip_left = bounds.right - self.px(25.0);
+            let grip_right = bounds.right - self.px(9.0);
+            for offset in [-3.5_f32, 3.5_f32] {
+                let y = center_y + self.px(offset);
+                self.line(
+                    grip_left,
+                    y,
+                    grip_right,
+                    y,
+                    fade(TEXT_PRIMARY, 0.64),
+                    self.px(1.5).max(1.0),
+                );
+            }
+        }
+        let _ = group_index;
+        Ok(())
+    }
+}

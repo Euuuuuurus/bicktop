@@ -1,0 +1,81 @@
+use super::*;
+
+pub(super) fn build_mode_and_summon(builder: &mut LayoutBuilder, settings: &Settings) {
+    builder.section("运行模式");
+    for mode in RunMode::ALL {
+        builder.choice_row(SettingsControlId::RunMode(mode), mode.label());
+    }
+    builder.end_group();
+
+    builder.section("启动与呼出");
+    builder.switch_row(
+        SettingsControlId::LaunchOnStartupSwitch,
+        "开机自启",
+        Some("写入当前用户启动项，登录 Windows 时自动启动 Bicktop"),
+    );
+    builder.switch_row(
+        SettingsControlId::StartWinKeySwitch,
+        "使用 Win 键呼出",
+        Some("单按 Windows 键时呼出或收起开始菜单模式"),
+    );
+    builder.switch_row(
+        SettingsControlId::HotCornerSwitch,
+        "左下角热角呼出",
+        Some("点击屏幕左下角 2×2 像素热区快速呼出开始菜单（默认关闭）"),
+    );
+    builder.end_group();
+
+    builder.section("开始菜单快捷键");
+    for hotkey in StartHotkey::ALL {
+        builder.choice_row(SettingsControlId::StartHotkey(hotkey), hotkey.label());
+    }
+    builder.end_group();
+
+    builder.section("窗口形态");
+    builder.switch_row(
+        SettingsControlId::StartFullscreenSwitch,
+        "开始菜单全屏显示",
+        Some("关闭后以贴靠工作区底部的自由尺寸面板显示"),
+    );
+    if !settings.start_fullscreen {
+        builder.slider_row(SettingsControlId::StartWidthSlider, "窗口宽度");
+        builder.slider_row(SettingsControlId::StartHeightSlider, "窗口高度");
+        builder.section("停靠位置");
+        for anchor in StartAnchor::ALL {
+            builder.choice_row(SettingsControlId::StartAnchor(anchor), anchor.label());
+        }
+    }
+    builder.end_group();
+}
+
+pub(super) fn build_motion_and_feedback(builder: &mut LayoutBuilder) {
+    builder.section("动效偏好");
+    builder.switch_row(
+        SettingsControlId::ReduceMotionSwitch,
+        "减弱动效",
+        Some("关闭平滑滚动、悬停光效与页面切换动画"),
+    );
+    builder.slider_row(SettingsControlId::AnimationSpeedSlider, "动画速度");
+    builder.slider_row(SettingsControlId::HoverRevealSlider, "悬停光效强度");
+    builder.end_group();
+
+    builder.section("开始菜单动画");
+    for animation in StartAnimation::ALL {
+        builder.choice_row(
+            SettingsControlId::StartAnimation(animation),
+            animation.label(),
+        );
+    }
+    builder.right_button(SettingsControlId::PreviewAnimation, "预览动画");
+    builder.end_group();
+}
+
+pub(super) fn build_about(builder: &mut LayoutBuilder) {
+    builder.section("关于 Bicktop");
+    builder.body("版本：0.1.0");
+    builder.body("Windows 10/11 原生磁贴桌面与开始菜单壳");
+    builder.end_group();
+    builder.right_button(SettingsControlId::OpenConfigDir, "打开配置目录");
+    builder.right_button(SettingsControlId::OpenLogsDir, "打开日志目录");
+    builder.right_button(SettingsControlId::Exit, "退出 Bicktop");
+}

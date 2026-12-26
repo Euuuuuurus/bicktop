@@ -1,0 +1,8 @@
+/target/
+/dist/
+/artifacts/
+*.pdb
+*.log
+.codex-*
+.vscode/
+.idea/
