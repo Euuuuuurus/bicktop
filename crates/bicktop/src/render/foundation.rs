@@ -4,100 +4,27 @@ impl<'a> Painter<'a> {
     pub(super) fn new(
         target: &'a ID2D1RenderTarget,
         text: &'a TextRenderer,
+        resources: &'a cache::RenderResources,
         model: &RenderModel<'_>,
-    ) -> Result<Self, String> {
-        let initial = color(0, 0, 0);
-        // SAFETY: `target` is live and `initial` is a valid color value.
-        let solid = unsafe { target.CreateSolidColorBrush(&initial, None) }
-            .map_err(|error| format!("创建 Direct2D 实色画刷失败：{error}"))?;
-        let height = model.height as f32;
-        let left_bg = gradient_brush(target, BG_LEFT_TOP, BG_LEFT_BOTTOM, height)?;
-        // SAFETY: The render target is live and exposes the factory that
-        // created its device-dependent resources.
-        let factory = unsafe { target.GetFactory() }
-            .map_err(|error| format!("读取 Direct2D 工厂失败：{error}"))?;
-        let spotlight_stops = [
-            D2D1_GRADIENT_STOP {
-                position: 0.0,
-                color: color(255, 255, 255),
-            },
-            D2D1_GRADIENT_STOP {
-                position: 1.0,
-                color: fade(color(255, 255, 255), 0.0),
-            },
-        ];
-        // SAFETY: The stops are contiguous and the target is live. The
-        // clamped, gamma-2.2 collection is consumed by this target only.
-        let spotlight_collection = unsafe {
-            target.CreateGradientStopCollection(
-                &spotlight_stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )
-        }
-        .map_err(|error| format!("创建悬停光斑渐变失败：{error}"))?;
-        let spotlight_properties = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-            center: Vector2::new(0.0, 0.0),
-            gradientOriginOffset: Vector2::new(0.0, 0.0),
-            radiusX: 1.0,
-            radiusY: 1.0,
-        };
-        // SAFETY: The properties and stop collection are valid for the
-        // duration of this call and belong to the same render target.
-        let hover_spotlight = unsafe {
-            target.CreateRadialGradientBrush(&spotlight_properties, None, &spotlight_collection)
-        }
-        .map_err(|error| format!("创建悬停光斑画刷失败：{error}"))?;
-        // SAFETY: A target-sized layer is device-dependent state owned by the
-        // same single-threaded render target.
-        let hover_layer = unsafe { target.CreateLayer(None) }
-            .map_err(|error| format!("创建磁贴裁剪图层失败：{error}"))?;
-        // SAFETY: The layer is owned by this single-threaded paint target.
-        let start_layer = unsafe { target.CreateLayer(None) }
-            .map_err(|error| format!("创建开始模式动画图层失败：{error}"))?;
-        let background_bitmap = model
-            .wallpaper
-            .as_deref()
-            .filter(|_| !model.system_material)
-            .map(|background| {
-                let properties = D2D1_BITMAP_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                };
-                // SAFETY: The pixel buffer is tightly packed BGRA and remains
-                // borrowed for the entire frame render.
-                unsafe {
-                    target.CreateBitmap(
-                        D2D_SIZE_U {
-                            width: background.width,
-                            height: background.height,
-                        },
-                        Some(background.pixels.as_ptr().cast()),
-                        background.width.saturating_mul(4),
-                        &properties,
-                    )
-                }
-            })
-            .transpose()
-            .map_err(|error| format!("上传壁纸背景失败：{error}"))?;
-        Ok(Self {
+    ) -> Self {
+        Self {
             target,
             text,
-            factory,
-            solid,
-            left_bg,
-            hover_spotlight,
-            hover_layer,
-            start_layer,
-            background_bitmap,
+            factory: &resources.factory,
+            solid: &resources.solid,
+            left_bg: &resources.left_bg,
+            hover_spotlight: &resources.hover_spotlight,
+            hover_layer: &resources.hover_layer,
+            start_layer: &resources.start_layer,
+            background_bitmap: resources
+                .wallpaper_bitmap
+                .as_ref()
+                .filter(|_| !model.system_material)
+                .map(|(_, bitmap)| bitmap),
             accent: resolved_accent(model.settings.as_ref()),
             scale: model.scale,
             opacity: Cell::new(1.0),
-        })
+        }
     }
 
     pub(super) fn px(&self, logical: f32) -> f32 {
@@ -126,7 +53,7 @@ impl<'a> Painter<'a> {
         // color before subsequent Draw calls are submitted.
         unsafe {
             self.solid.SetColor(&color);
-            self.target.FillRectangle(&bounds, &self.solid);
+            self.target.FillRectangle(&bounds, self.solid);
         }
     }
 
@@ -151,13 +78,13 @@ impl<'a> Painter<'a> {
         // render target. Rounded rectangle values are finite layout pixels.
         unsafe {
             self.solid.SetColor(&fill);
-            self.target.FillRoundedRectangle(&rounded, &self.solid);
+            self.target.FillRoundedRectangle(&rounded, self.solid);
             if outline_width > 0.0 {
                 let outline = self.faded(outline);
                 self.solid.SetColor(&outline);
                 self.target.DrawRoundedRectangle(
                     &rounded,
-                    &self.solid,
+                    self.solid,
                     outline_width,
                     None::<&windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle>,
                 );
@@ -256,7 +183,7 @@ impl<'a> Painter<'a> {
             self.target.DrawLine(
                 Vector2 { x: x1, y: y1 },
                 Vector2 { x: x2, y: y2 },
-                &self.solid,
+                self.solid,
                 width.max(1.0),
                 None::<&windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle>,
             );
@@ -287,7 +214,7 @@ impl<'a> Painter<'a> {
         // are positive finite layout pixels.
         unsafe {
             self.solid.SetColor(&color);
-            self.target.FillEllipse(&ellipse, &self.solid);
+            self.target.FillEllipse(&ellipse, self.solid);
         }
     }
 
@@ -318,7 +245,7 @@ impl<'a> Painter<'a> {
             self.solid.SetColor(&color);
             self.target.DrawEllipse(
                 &ellipse,
-                &self.solid,
+                self.solid,
                 width.max(1.0),
                 None::<&windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle>,
             );
@@ -351,7 +278,7 @@ impl<'a> Painter<'a> {
         let style = if wrap { style.wrap() } else { style };
         self.text.draw(
             self.target,
-            &self.solid,
+            self.solid,
             value,
             &style,
             bounds.left,

@@ -111,6 +111,16 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::ListAndData,
     },
     SettingsSearchItem {
+        title: "从当前用户开始菜单同步快捷方式",
+        keywords: "start menu shortcut lnk url sync 开始菜单 快捷方式 同步",
+        page: SettingsPage::ListAndData,
+    },
+    SettingsSearchItem {
+        title: "配置文件存储位置（AppData / 程序当前目录便携模式）",
+        keywords: "config storage portable appdata 目录 便携 配置",
+        page: SettingsPage::ListAndData,
+    },
+    SettingsSearchItem {
         title: "导出 / 导入配置备份与恢复默认",
         keywords: "export import backup reset 导出 导入 备份 重置 恢复默认",
         page: SettingsPage::ListAndData,

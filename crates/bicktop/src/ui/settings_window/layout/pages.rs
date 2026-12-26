@@ -131,9 +131,19 @@ pub(super) fn build_list(builder: &mut LayoutBuilder) {
     );
     builder.right_button(SettingsControlId::SyncPinnedStartNow, "立即同步开始固定项");
     builder.right_button(
+        SettingsControlId::SyncUserStartMenu,
+        "从当前用户开始菜单同步",
+    );
+    builder.right_button(
         SettingsControlId::ManualChooseStartItems,
         "手动选择开始菜单项",
     );
+    builder.end_group();
+
+    builder.section("配置文件位置");
+    for location in crate::config_dir::ConfigStorageLocation::ALL {
+        builder.choice_row(SettingsControlId::ConfigStorage(location), location.label());
+    }
     builder.end_group();
 
     builder.section("配置备份与重置");

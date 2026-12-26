@@ -43,7 +43,7 @@ fn small_tiles(count: usize) -> Vec<Tile> {
         .collect()
 }
 
-fn test_app_with_board(board: TileBoard) -> App {
+pub(super) fn test_app_with_board(board: TileBoard) -> App {
     let sequence = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let stem = format!("bicktop-app-unit-test-{}-{sequence}", std::process::id());
     let settings_path = std::env::temp_dir().join(format!("{stem}-settings.json"));
@@ -203,6 +203,7 @@ fn test_app_with_paths(board: TileBoard, settings_path: PathBuf, tiles_path: Pat
         tile_folder_expand_elapsed_ms: 0,
         tile_folder_expand_duration_ms: 0,
         pending_high_surrogate: None,
+        motion_surface_clean: false,
         window_presenter: None,
     }
 }

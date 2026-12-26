@@ -592,6 +592,9 @@ impl App {
             MenuCommand::CreateGroup => {
                 let _ = self.create_empty_group();
             }
+            MenuCommand::CompactTiles => {
+                let _ = self.compact_all_tiles();
+            }
             MenuCommand::ToggleViewMode => {
                 let next = if self.view_mode == ViewMode::Tiles {
                     ViewMode::List
@@ -606,6 +609,11 @@ impl App {
             MenuCommand::ResizeGroup(size) => {
                 if let ContextMenuTarget::Group { group_id } = target {
                     let _ = self.resize_group_tiles(&group_id, size);
+                }
+            }
+            MenuCommand::CompactGroup => {
+                if let ContextMenuTarget::Group { group_id } = target {
+                    let _ = self.compact_group_tiles(&group_id);
                 }
             }
             MenuCommand::UnpinGroup => {

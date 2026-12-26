@@ -352,6 +352,7 @@ fn synthetic_render_model_with_options<'a>(
 
         selection,
         active_tile_drag,
+        active_tile_resize: None,
         active_group_drag,
         tile_drag_settle,
         icons: None,
@@ -438,6 +439,7 @@ fn synthetic_render_model_with_options<'a>(
         context_menu_enter_duration_ms: 0,
         context_menu_exit_elapsed_ms: 0,
         context_menu_exit_duration_ms: 0,
+        gpu_window_motion: false,
     };
     apply_synthetic_p3_5_scenario(&mut model, scenario, progress, width, height, background);
     model

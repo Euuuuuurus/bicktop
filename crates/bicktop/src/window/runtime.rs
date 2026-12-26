@@ -4,6 +4,14 @@ pub(super) static REDRAW_PENDING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 pub(super) fn handle_hosted_settings_changed(hwnd: HWND, app: &mut App) {
+    let active_settings = crate::app::settings_path();
+    let active_tiles = crate::app::tiles_path();
+    if app.store.path() != active_settings {
+        app.store = SettingsStore::new(active_settings);
+    }
+    if app.tile_store.path() != active_tiles {
+        app.tile_store = bicktop_core::TileBoardStore::new(active_tiles);
+    }
     match app.store.load() {
         Ok(outcome) if outcome.settings != app.settings => {
             app.apply_external_settings(outcome.settings);
@@ -25,6 +33,7 @@ pub(super) fn handle_hosted_settings_changed(hwnd: HWND, app: &mut App) {
 
 pub(super) fn destroy_application(hwnd: HWND, app: &mut App) {
     crate::ui::settings_window::destroy_all();
+    tray::remove_tray(hwnd);
     shadow::destroy_shadow();
     // SAFETY: Every timer id was created for this live window and is cancelled exactly once.
     unsafe {
@@ -36,6 +45,7 @@ pub(super) fn destroy_application(hwnd: HWND, app: &mut App) {
         let _ = KillTimer(Some(hwnd), TIMER_SETTINGS_WATCH);
     }
     app.timer_animation_running = false;
+    set_high_res_timer(false);
     SPARSE_TIMER_DEADLINE.set(None);
     if let Some(mut target) = app.drop_target.take() {
         target.revoke();
@@ -189,6 +199,10 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
     app.refresh_metrics();
     crate::start_mode::begin_show();
     app.open_start_search();
+    if app.settings.start_animation != bicktop_core::StartAnimation::None {
+        app.nav_panel_elapsed_ms = app.nav_panel_duration_ms;
+    }
+    app.motion_surface_clean = false;
     // Submit the initial transparent frame (t = 0) BEFORE ShowWindow so the
     // compositor never flashes the previous steady-state frame before the
     // enter animation starts.
@@ -242,7 +256,10 @@ pub(super) fn hide_start_popup(hwnd: HWND, app: &mut App) {
         finish_start_exit_if_ready(hwnd, app);
     }
     sync_animation_timers(hwnd, app);
+    // Preserve motion_surface_clean so StartClose immediately runs the GPU fast path.
+    let was_clean = app.motion_surface_clean;
     invalidate(hwnd);
+    app.motion_surface_clean = was_clean;
 }
 
 pub(super) fn toggle_start_popup(hwnd: HWND, app: &mut App) {
@@ -419,28 +436,76 @@ pub(super) fn paint_window(hwnd: HWND, app: &mut App) {
     }
 }
 
+pub(super) fn render_animation_frame(hwnd: HWND, app: &mut App) {
+    let changed_async = app.poll_folder_results() > 0 || app.poll_icon_results() > 0;
+    if changed_async {
+        app.motion_surface_clean = false;
+    }
+    let width = app.width.max(1) as u32;
+    let height = app.height.max(1) as u32;
+    if app.motion_surface_clean
+        && app.is_pure_window_motion()
+        && !render::frame_trace_enabled()
+        && let Some(presenter) = app.window_presenter.as_ref()
+        && presenter.supports_live_backdrop()
+        && presenter.matches_dimensions(width, height)
+    {
+        let _ = presenter.set_motion(render::current_window_motion(app));
+        sync_animation_timers(hwnd, app);
+        update_diagnostic_title(hwnd, app);
+        return;
+    }
+    render_current_frame(hwnd, app);
+}
+
 pub(super) fn render_current_frame(hwnd: HWND, app: &mut App) {
     let _ = app.poll_folder_results();
     let _ = app.poll_icon_results();
     sync_animation_timers(hwnd, app);
-    if let Some(frame) = render::Frame::render(app) {
-        if app.bottom_mode {
+    if app.bottom_mode {
+        if let Some(frame) = render::Frame::render_live(app, false) {
             if app.desktop.present_frame(&frame).is_err() {
                 crate::logging::event("desktop-frame.present.failed", &[]);
             }
-        } else if present_window_frame(hwnd, app, &frame).is_err() {
-            crate::logging::event("window-frame.present.failed", &[]);
+            frame.recycle();
+        } else {
+            crate::logging::event("frame.render.failed", &[]);
         }
+        app.motion_surface_clean = false;
     } else {
-        crate::logging::event("frame.render.failed", &[]);
+        let width = app.width.max(1) as u32;
+        let height = app.height.max(1) as u32;
+        let gpu_window_motion = match ensure_window_presenter(hwnd, app, width, height) {
+            Ok(()) => {
+                app.uses_system_material()
+                    && !render::frame_trace_enabled()
+                    && app
+                        .window_presenter
+                        .as_ref()
+                        .is_some_and(Presenter::supports_live_backdrop)
+            }
+            Err(_) => false,
+        };
+        if let Some(frame) = render::Frame::render_live(app, gpu_window_motion) {
+            let ok = present_window_frame(hwnd, app, &frame).is_ok();
+            if !ok {
+                crate::logging::event("window-frame.present.failed", &[]);
+            }
+            app.motion_surface_clean = ok && gpu_window_motion;
+            frame.recycle();
+        } else {
+            app.motion_surface_clean = false;
+            crate::logging::event("frame.render.failed", &[]);
+        }
     }
     update_diagnostic_title(hwnd, app);
 }
 
-pub(super) fn present_window_frame(
+fn ensure_window_presenter(
     hwnd: HWND,
     app: &mut App,
-    frame: &render::Frame,
+    width: u32,
+    height: u32,
 ) -> Result<(), String> {
     let strategy_mismatch = app
         .window_presenter
@@ -449,26 +514,30 @@ pub(super) fn present_window_frame(
     let mut needs_recreate = strategy_mismatch;
     if !needs_recreate
         && let Some(presenter) = app.window_presenter.as_mut()
-        && !presenter.matches_dimensions(frame.width(), frame.height())
-        && presenter.resize(frame.width(), frame.height()).is_err()
+        && !presenter.matches_dimensions(width, height)
+        && presenter.resize(width, height).is_err()
     {
         needs_recreate = true;
     }
     if needs_recreate {
         app.window_presenter = None;
         let presenter = if app.run_mode == bicktop_core::RunMode::Start {
-            Presenter::create_transparent(
-                hwnd,
-                frame.width(),
-                frame.height(),
-                system_material_parameters(app),
-            )
+            Presenter::create_transparent(hwnd, width, height, system_material_parameters(app))
         } else {
-            Presenter::create(hwnd, frame.width(), frame.height())
+            Presenter::create(hwnd, width, height)
         }
         .map_err(|error| format!("创建窗口呈现器失败：{error}"))?;
         app.window_presenter = Some(presenter);
     }
+    Ok(())
+}
+
+pub(super) fn present_window_frame(
+    hwnd: HWND,
+    app: &mut App,
+    frame: &render::Frame,
+) -> Result<(), String> {
+    ensure_window_presenter(hwnd, app, frame.width(), frame.height())?;
 
     if let (Some(presenter), Some((sigma, refraction, corner_radius_px))) = (
         app.window_presenter.as_ref(),
@@ -542,25 +611,8 @@ fn system_material_parameters(app: &App) -> Option<(f32, f32, f32)> {
         })
 }
 
-pub(super) fn clamp_timer_interval_ms(delay_ms: u32) -> u32 {
-    delay_ms.clamp(MIN_TIMER_INTERVAL_MS, MAX_TIMER_INTERVAL_MS)
-}
-
-pub(super) fn should_reschedule_sparse(current: Option<Instant>, candidate: Instant) -> bool {
-    current.is_none_or(|current| {
-        let difference = if current >= candidate {
-            current.duration_since(candidate)
-        } else {
-            candidate.duration_since(current)
-        };
-        difference > SPARSE_RESCHEDULE_SLACK
-    })
-}
-
 pub(super) fn sync_animation_timers(hwnd: HWND, app: &mut App) {
     let now = Instant::now();
-    let _ = app.catch_up_wall_clock(now);
-
     if app.needs_continuous_frames() {
         if SPARSE_TIMER_DEADLINE.get().is_some() {
             // SAFETY: The sparse timer belongs to this live window.
@@ -571,14 +623,17 @@ pub(super) fn sync_animation_timers(hwnd: HWND, app: &mut App) {
             // SAFETY: hwnd is live for the duration of the message loop.
             let timer = unsafe { SetTimer(Some(hwnd), TIMER_ANIMATION, ANIMATION_FRAME_MS, None) };
             app.timer_animation_running = timer != 0;
+            set_high_res_timer(app.timer_animation_running);
         }
         return;
     }
 
+    let _ = app.catch_up_wall_clock(now);
     if app.timer_animation_running {
         // SAFETY: The animation timer belongs to this live window.
         let _ = unsafe { KillTimer(Some(hwnd), TIMER_ANIMATION) };
         app.timer_animation_running = false;
+        set_high_res_timer(false);
     }
     if !app.animation_active() {
         app.animation_kind = AnimationKind::None;
@@ -644,6 +699,11 @@ pub(super) fn consume_start_hide_request(hwnd: HWND, app: &mut App) {
 }
 
 pub(super) fn invalidate(hwnd: HWND) {
+    // SAFETY: Caller passes the live application window on the UI thread.
+    if let Some(app) = unsafe { app_pointer(hwnd) } {
+        // SAFETY: Pointer comes from HWND user data for the live UI thread.
+        unsafe { (*app).motion_surface_clean = false };
+    }
     // A no-redirection DirectComposition window has no reliable traditional
     // paint surface. Coalesce an explicit render request for that path; normal
     // windows keep the cheaper WM_PAINT route and avoid double frames.
@@ -666,76 +726,6 @@ pub(super) fn invalidate(hwnd: HWND) {
     unsafe {
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
-}
-
-pub(super) fn update_diagnostic_title(hwnd: HWND, app: &App) {
-    let visible = usize::from(
-        app.run_mode == bicktop_core::RunMode::Start && crate::start_mode::is_visible(),
-    );
-    let hook = usize::from(
-        app.run_mode == bicktop_core::RunMode::Start && crate::start_mode::hook_installed(),
-    );
-    let animation = match app.animation_kind {
-        AnimationKind::None => "none",
-        AnimationKind::Startup => "startup",
-        AnimationKind::Navigation => "navigation",
-        AnimationKind::StartOpen => "start-open",
-        AnimationKind::StartClose => "start-close",
-    };
-    let selected = app
-        .selected_primary()
-        .map_or(-1, |index| i32::try_from(index).unwrap_or(i32::MAX));
-    let observe = std::env::var_os("BICKTOP_E2E_OBSERVE").is_some();
-    let (tile_x, tile_y) = if observe {
-        let geometry = app.geometry();
-        geometry
-            .grid
-            .grouped_layout(&app.tile_board)
-            .placements
-            .first()
-            .map_or((-1, -1), |placement| {
-                (
-                    (geometry.grid.grid_left
-                        + (placement.rect.x + placement.rect.width * 0.5) * geometry.grid.scale)
-                        .round() as i32,
-                    (geometry.grid.grid_top
-                        + (placement.rect.y + placement.rect.height * 0.5) * geometry.grid.scale)
-                        .round() as i32,
-                )
-            })
-    } else {
-        (-1, -1)
-    };
-    let observed_status = if observe {
-        format!(" | status={}", app.status_text.replace(['\r', '\n'], " "))
-    } else {
-        String::new()
-    };
-    let presenter = app
-        .window_presenter
-        .as_ref()
-        .map_or("pending", |presenter| presenter.strategy().label());
-    let title = format!(
-        "Bicktop | mode={} | start_visible={} | winhook={} | presenter={} | animation={} | elapsed={} | duration={} | selected={} | tile_x={} | tile_y={} | status_empty={} | search={}{}",
-        app.run_mode.slug(),
-        visible,
-        hook,
-        presenter,
-        animation,
-        app.animation_elapsed_ms,
-        app.animation_duration_ms,
-        selected,
-        tile_x,
-        tile_y,
-        usize::from(app.status_text.is_empty()),
-        app.search_input.query(),
-        observed_status,
-    );
-    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: wide is a live NUL-terminated UTF-16 string and hwnd is live.
-    let _ = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(hwnd, PCWSTR(wide.as_ptr()))
-    };
 }
 
 pub(super) fn unpack_xy(lparam: LPARAM) -> (i32, i32) {

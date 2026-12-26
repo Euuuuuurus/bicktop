@@ -256,6 +256,17 @@ pub(super) fn draw_list(
         draw,
         text,
         layout,
+        SettingsControlId::SyncUserStartMenu,
+        "从当前用户开始菜单同步",
+        false,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
+    button_ctrl(
+        draw,
+        text,
+        layout,
         SettingsControlId::ManualChooseStartItems,
         "手动选择开始菜单项",
         false,
@@ -263,6 +274,20 @@ pub(super) fn draw_list(
         pressed,
         accent_rgb,
     );
+    let current_location = crate::config_dir::current_storage_location();
+    for location in crate::config_dir::ConfigStorageLocation::ALL {
+        choice(
+            draw,
+            text,
+            layout,
+            current_location == location,
+            SettingsControlId::ConfigStorage(location),
+            location.label(),
+            hovered,
+            pressed,
+            accent_rgb,
+        );
+    }
     button_ctrl(
         draw,
         text,

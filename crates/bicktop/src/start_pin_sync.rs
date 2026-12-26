@@ -209,6 +209,142 @@ pub fn merge_exported_items(
     sync_start_pinned_tiles(board, items)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartMenuSyncReport {
+    pub discovered: usize,
+    pub added: usize,
+    pub existing: usize,
+}
+
+const START_MENU_GROUP_ID: &str = "start-menu";
+const START_MENU_GROUP_TITLE: &str = "开始菜单";
+const MAX_SCAN_DEPTH: usize = 8;
+
+/// Scans `%APPDATA%\Microsoft\Windows\Start Menu` recursively for `.lnk` and `.url` shortcuts.
+pub fn scan_user_start_menu_shortcuts() -> Result<Vec<PathBuf>, String> {
+    let appdata = std::env::var_os("APPDATA").ok_or_else(|| "找不到环境变量 APPDATA".to_owned())?;
+    let root = PathBuf::from(appdata)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu");
+    if !root.is_dir() {
+        return Err(format!("开始菜单目录不存在：{}", root.display()));
+    }
+    scan_shortcuts_in_dir(&root)
+}
+
+/// Recursively collects `.lnk` and `.url` files inside `root`, skipping symlink directories.
+pub fn scan_shortcuts_in_dir(root: &std::path::Path) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    collect_shortcuts(root, 0, &mut out)?;
+    out.sort_by(|a, b| {
+        let an = a.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        let bn = b.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        bicktop_core::tiles::natural_name_cmp(an, bn).then_with(|| a.cmp(b))
+    });
+    Ok(out)
+}
+
+fn collect_shortcuts(
+    dir: &std::path::Path,
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if depth > MAX_SCAN_DEPTH {
+        return Ok(());
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if depth == 0 {
+                return Err(format!("读取目录 {} 失败：{error}", dir.display()));
+            }
+            return Ok(());
+        }
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if file_type.is_dir() && !file_type.is_symlink() {
+            let _ = collect_shortcuts(&path, depth + 1, out);
+        } else if file_type.is_file()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("url")
+                })
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Merges discovered Start Menu shortcuts into the `"start-menu"` group with deduplication.
+pub fn merge_start_menu_shortcuts(
+    board: &mut TileBoard,
+    paths: &[PathBuf],
+    default_size: bicktop_core::TileSize,
+) -> StartMenuSyncReport {
+    if !board.groups.iter().any(|g| g.id == START_MENU_GROUP_ID) {
+        board.groups.push(bicktop_core::TileGroup {
+            id: START_MENU_GROUP_ID.to_owned(),
+            title: START_MENU_GROUP_TITLE.to_owned(),
+            collapsed: false,
+        });
+    }
+    let mut existing_targets: std::collections::HashSet<String> = board
+        .tiles
+        .iter()
+        .map(|tile| normalize_target_key(&tile.target))
+        .collect();
+    let mut existing_ids: std::collections::HashSet<String> =
+        board.tiles.iter().map(|tile| tile.id.clone()).collect();
+    let mut report = StartMenuSyncReport {
+        discovered: paths.len(),
+        ..StartMenuSyncReport::default()
+    };
+    for path in paths {
+        let target = path.to_string_lossy().into_owned();
+        let key = normalize_target_key(&target);
+        if key.is_empty() {
+            continue;
+        }
+        if !existing_targets.insert(key) {
+            report.existing += 1;
+            continue;
+        }
+        let is_lnk = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
+        let kind = if is_lnk {
+            bicktop_core::TileSourceKind::Application
+        } else {
+            bicktop_core::TileSourceKind::File
+        };
+        let mut tile = bicktop_core::Tile::new(kind, target, default_size, START_MENU_GROUP_ID);
+        tile.title_override = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::trim)
+            .filter(|stem| !stem.is_empty())
+            .map(str::to_owned);
+        let base_id = tile.id.clone();
+        let mut suffix = 2usize;
+        while !existing_ids.insert(tile.id.clone()) {
+            tile.id = format!("{base_id}-{suffix}");
+            suffix += 1;
+        }
+        board.tiles.push(tile);
+        report.added += 1;
+    }
+    report
+}
+
 pub(crate) fn run_cli_from_args() -> Option<Result<(), String>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.iter().any(|argument| argument == "--sync-start-pins") {
@@ -248,5 +384,40 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title.as_deref(), Some("Tool"));
         assert!(!items[0].stable_id.is_empty());
+    }
+
+    #[test]
+    fn scans_shortcuts_recursively_and_merges_idempotently() {
+        let dir = std::env::temp_dir().join(format!(
+            "bicktop-start-menu-scan-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let sub = dir.join("Programs").join("Dev");
+        std::fs::create_dir_all(&sub).expect("mkdir");
+        let lnk = sub.join("Editor.lnk");
+        let url = dir.join("Programs").join("Docs.url");
+        let txt = dir.join("Programs").join("Ignore.txt");
+        std::fs::write(&lnk, b"").expect("write lnk");
+        std::fs::write(&url, b"").expect("write url");
+        std::fs::write(&txt, b"").expect("write txt");
+
+        let found = scan_shortcuts_in_dir(&dir).expect("scan");
+        assert_eq!(found.len(), 2);
+
+        let mut board = TileBoard::default();
+        let first = merge_start_menu_shortcuts(&mut board, &found, bicktop_core::TileSize::Medium);
+        assert_eq!(first.discovered, 2);
+        assert_eq!(first.added, 2);
+        assert_eq!(first.existing, 0);
+        assert!(board.groups.iter().any(|g| g.id == START_MENU_GROUP_ID));
+
+        let second = merge_start_menu_shortcuts(&mut board, &found, bicktop_core::TileSize::Medium);
+        assert_eq!(second.added, 0);
+        assert_eq!(second.existing, 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

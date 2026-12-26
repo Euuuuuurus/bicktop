@@ -273,6 +273,15 @@ impl Presenter {
         }
     }
 
+    pub fn set_motion(&self, motion: crate::render::BackdropMotion) -> bool {
+        if let Surface::WindowsComposition { surface } = &self.surface {
+            surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn present(&self, frame: &Frame) -> std::result::Result<(), PresentError> {
         if frame.width() != self.width || frame.height() != self.height {
             return Err(PresentError::Other(

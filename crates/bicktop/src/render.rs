@@ -86,6 +86,7 @@ mod tile_folder_drawer;
 
 pub(crate) use cache::shutdown_render_cache;
 pub(crate) use color::*;
+pub(crate) use model::{current_window_motion, frame_trace_enabled};
 
 const BG_LEFT_TOP: D2D1_COLOR_F = color(15, 21, 29);
 const BG_LEFT_BOTTOM: D2D1_COLOR_F = color(8, 12, 18);
@@ -260,6 +261,7 @@ struct RenderModel<'a> {
     tile_preview: Option<TilePreview>,
     selection: TileSelection,
     active_tile_drag: Option<ActiveTileDrag>,
+    active_tile_resize: Option<crate::app::ActiveTileResize>,
     active_group_drag: Option<ActiveGroupDrag>,
     tile_drag_settle: Option<TileDragSettle>,
     icons: Option<&'a IconService>,
@@ -342,18 +344,19 @@ struct RenderModel<'a> {
     context_menu_enter_duration_ms: u32,
     context_menu_exit_elapsed_ms: u32,
     context_menu_exit_duration_ms: u32,
+    gpu_window_motion: bool,
 }
 
 struct Painter<'a> {
     target: &'a ID2D1RenderTarget,
     text: &'a TextRenderer,
-    factory: ID2D1Factory,
-    solid: ID2D1SolidColorBrush,
-    left_bg: ID2D1LinearGradientBrush,
-    hover_spotlight: ID2D1RadialGradientBrush,
-    hover_layer: ID2D1Layer,
-    start_layer: ID2D1Layer,
-    background_bitmap: Option<ID2D1Bitmap>,
+    factory: &'a ID2D1Factory,
+    solid: &'a ID2D1SolidColorBrush,
+    left_bg: &'a ID2D1LinearGradientBrush,
+    hover_spotlight: &'a ID2D1RadialGradientBrush,
+    hover_layer: &'a ID2D1Layer,
+    start_layer: &'a ID2D1Layer,
+    background_bitmap: Option<&'a ID2D1Bitmap>,
     accent: D2D1_COLOR_F,
     scale: f32,
     opacity: Cell<f32>,
@@ -361,6 +364,9 @@ struct Painter<'a> {
 
 impl<'a> Painter<'a> {
     fn draw(&mut self, model: &RenderModel<'_>) -> Result<(), String> {
+        if model.gpu_window_motion {
+            return self.draw_scene(model);
+        }
         let motion = model::start_window_motion(model);
         let width = model.width as f32;
         let height = model.height as f32;
@@ -394,7 +400,7 @@ impl<'a> Painter<'a> {
                     opacityBrush: ManuallyDrop::new(None),
                     layerOptions: D2D1_LAYER_OPTIONS_NONE,
                 };
-                self.target.PushLayer(&parameters, &self.start_layer);
+                self.target.PushLayer(&parameters, self.start_layer);
             }
         }
         let result = self.draw_scene(model);
@@ -426,7 +432,7 @@ impl<'a> Painter<'a> {
         }
         if model.system_material {
             self.draw_system_material_surface(model, left_right, height)?;
-        } else if let Some(bitmap) = &self.background_bitmap {
+        } else if let Some(bitmap) = self.background_bitmap {
             // SAFETY: bitmap was created from model.wallpaper and remains live.
             unsafe {
                 self.target.DrawBitmap(
@@ -442,7 +448,7 @@ impl<'a> Painter<'a> {
             // and are drawn before the target is ended.
             unsafe {
                 self.target
-                    .FillRectangle(&rect(0.0, 0.0, left_right, height), &self.left_bg);
+                    .FillRectangle(&rect(0.0, 0.0, left_right, height), self.left_bg);
             }
         }
 
@@ -596,6 +602,8 @@ fn board_for_drag_target(
     source_index: usize,
     source_tile_id: &str,
     target: Option<&DragTarget>,
+    columns: u16,
+    tile_gap_dip: f32,
 ) -> TileBoard {
     let mut resolved = board.clone();
     let Some(target) = target else {
@@ -613,7 +621,13 @@ fn board_for_drag_target(
                 .position(|tile| tile.id == source_tile_id)
         });
     if let Some(source) = source {
-        let _ = apply_drag_target(&mut resolved, source, target);
+        let _ = bicktop_core::apply_drag_target_in_grid(
+            &mut resolved,
+            source,
+            target,
+            columns,
+            tile_gap_dip,
+        );
     }
     resolved
 }

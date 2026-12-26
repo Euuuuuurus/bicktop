@@ -117,6 +117,14 @@ impl RenderSurface {
     /// Ends the Direct2D batch and copies the premultiplied BGRA pixels out.
     /// The target remains reusable for a later `begin_draw` at the same size.
     pub fn finish(&self) -> Result<Vec<u8>, String> {
+        let mut pixels = Vec::new();
+        self.finish_into(&mut pixels)?;
+        Ok(pixels)
+    }
+
+    /// Ends the Direct2D batch and copies premultiplied BGRA pixels into `pixels`,
+    /// reusing its heap allocation when the capacity already fits.
+    pub fn finish_into(&self, pixels: &mut Vec<u8>) -> Result<(), String> {
         // SAFETY: The caller pairs every `begin_draw` with one `finish` on the
         // same single-threaded target before starting another batch.
         unsafe { self.target.EndDraw(None, None) }
@@ -126,15 +134,15 @@ impl RenderSurface {
         let byte_len = row_bytes
             .checked_mul(self.height as usize)
             .ok_or_else(|| format!("渲染帧尺寸溢出：{}x{}", self.width, self.height))?;
-        let mut pixels = vec![0_u8; byte_len];
+        pixels.resize(byte_len, 0);
         let stride = u32::try_from(row_bytes)
             .map_err(|_| format!("渲染帧行跨度超出 WIC 限制：{row_bytes}"))?;
 
         // SAFETY: `pixels` has exactly stride * height bytes and `bitmap`
         // remains live until after CopyPixels returns.
-        unsafe { self.bitmap.CopyPixels(ptr::null(), stride, &mut pixels) }
+        unsafe { self.bitmap.CopyPixels(ptr::null(), stride, pixels) }
             .map_err(|error| format!("读取 WIC 位图像素失败：{error}"))?;
-        Ok(pixels)
+        Ok(())
     }
 }
 

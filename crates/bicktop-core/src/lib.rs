@@ -113,9 +113,10 @@ pub use tile_ui::{
     DRAG_START_DISTANCE_DIP, DragTarget, ExpandedTileFolderBand, FOLDER_PREVIEW_LIMIT,
     GROUP_BOTTOM_GAP_DIP, GROUP_CONTENT_GAP_DIP, GROUP_HEADER_HEIGHT_DIP, GroupBand,
     GroupDragTarget, GroupedLayout, SpatialDirection, TILE_COLOR_PRESETS, TileSelection,
-    TileSortMode, apply_drag_target, apply_expanded_tile_folder, apply_group_drag_target,
-    assign_tile_group, hit_test_placements, pack_grouped, pack_grouped_with_metrics,
-    preset_or_accent, reorder_tile, resize_tiles, resolve_drag_target, resolve_group_drag_target,
-    spatial_neighbor, unpin_tile, visible_tile_indices,
+    TileSortMode, apply_drag_target, apply_drag_target_in_grid, apply_expanded_tile_folder,
+    apply_group_drag_target, assign_tile_group, hit_test_placements, pack_grouped,
+    pack_grouped_with_metrics, preset_or_accent, reorder_tile, resize_tiles, resolve_drag_target,
+    resolve_free_drag_target, resolve_group_drag_target, spatial_neighbor, unpin_tile,
+    visible_tile_indices,
 };
 pub use tiles::{TileEntry, TileKind};

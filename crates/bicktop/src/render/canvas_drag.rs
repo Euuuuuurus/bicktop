@@ -155,14 +155,14 @@ impl<'a> Painter<'a> {
         // drawing closure. The ManuallyDrop mask is released immediately
         // after Direct2D has consumed the parameter structure.
         unsafe {
-            self.target.PushLayer(&parameters, &self.hover_layer);
+            self.target.PushLayer(&parameters, self.hover_layer);
             ManuallyDrop::drop(&mut parameters.geometricMask);
         }
         // SAFETY: The spotlight brush and target are live, and this draw is
         // clipped by the rounded mask pushed above.
         unsafe {
             self.target
-                .FillRectangle(&visual.bounds, &self.hover_spotlight);
+                .FillRectangle(&visual.bounds, self.hover_spotlight);
         }
         let inset = (outline_width * 0.5).max(self.px(0.5));
         let highlight = rect(

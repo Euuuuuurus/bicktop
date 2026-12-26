@@ -230,11 +230,7 @@ mod tests {
         // Top & bottom mid-edge pixels refract inward symmetrically (G > 128 on top, G < 128 on bottom).
         let top = at(w / 2, 2);
         let bottom = at(w / 2, h - 3);
-        assert!(
-            top[1] > 136,
-            "top edge G should deflect inward: {:?}",
-            top
-        );
+        assert!(top[1] > 136, "top edge G should deflect inward: {:?}", top);
         assert!(
             bottom[1] < 120,
             "bottom edge G should deflect inward: {:?}",

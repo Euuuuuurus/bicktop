@@ -43,12 +43,16 @@ impl<'a> Painter<'a> {
                 drag.source_index,
                 &drag.source_tile_id,
                 drag.previous_target.as_ref(),
+                grid.columns,
+                grid.tile_gap_dip,
             ));
             drag_to_board = Some(board_for_drag_target(
                 current_board,
                 drag.source_index,
                 &drag.source_tile_id,
                 drag.target.as_ref(),
+                grid.columns,
+                grid.tile_gap_dip,
             ));
         }
         if let Some(drag) = active_group_drag {
@@ -101,6 +105,45 @@ impl<'a> Painter<'a> {
                 .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
         let mut draw_result = Ok(());
+        if let Some(drag) = active_drag
+            && let Some(target) = drag.target.as_ref()
+            && let Some((_, dest_row)) = target.grid_slot
+            && let Some(group) = layout
+                .groups
+                .iter()
+                .find(|group| group.group_id == target.group_id)
+            && !group.collapsed
+        {
+            let stride = bicktop_core::tile_style::GRID_UNIT_DIP + grid.tile_gap_dip;
+            let content_rows = ((group.content_bottom - group.content_top) / stride).ceil() as u16;
+            let guide_rows = content_rows.max(dest_row + 4).min(64);
+            let guide_stroke = fade(TEXT_PRIMARY, 0.06);
+            let clear = fade(TEXT_PRIMARY, 0.0);
+            let radius = self.px(4.0);
+            for r in 0..guide_rows {
+                let gy = group.content_top + f32::from(r) * stride;
+                let test_top = grid.grid_top + (gy - model.scroll) * grid.scale;
+                let test_bottom = test_top + bicktop_core::tile_style::GRID_UNIT_DIP * grid.scale;
+                if test_bottom < grid.grid_top || test_top > grid.grid_bottom {
+                    continue;
+                }
+                for c in 0..layout.columns {
+                    let cell = GridRect {
+                        x: group.header_rect.x + f32::from(c) * stride,
+                        y: gy,
+                        width: bicktop_core::tile_style::GRID_UNIT_DIP,
+                        height: bicktop_core::tile_style::GRID_UNIT_DIP,
+                    };
+                    self.round_rect(
+                        grid_rect_to_window(grid, cell, model.scroll),
+                        radius,
+                        clear,
+                        guide_stroke,
+                        self.px(1.0).max(1.0),
+                    );
+                }
+            }
+        }
         for (group_index, group) in layout.groups.iter().enumerate() {
             let start_rect = from_headers
                 .get(group.group_id.as_str())
@@ -278,6 +321,83 @@ impl<'a> Painter<'a> {
         if draw_result.is_ok()
             && active_drag.is_none()
             && active_group_drag.is_none()
+            && let Some(resize) = model.active_tile_resize
+        {
+            let stride = bicktop_core::tile_style::GRID_UNIT_DIP + grid.tile_gap_dip;
+            let (cols, rows) = resize.preview_size.footprint();
+            let ghost_grid = GridRect {
+                x: resize.origin_dip.0,
+                y: resize.origin_dip.1,
+                width: resize.preview_size.width_dip_with_gap(grid.tile_gap_dip),
+                height: resize.preview_size.height_dip_with_gap(grid.tile_gap_dip),
+            };
+            let guide_stroke = fade(TEXT_PRIMARY, 0.06);
+            let clear = fade(TEXT_PRIMARY, 0.0);
+            let guide_radius = self.px(4.0);
+            for r in 0..rows {
+                for c in 0..cols {
+                    let cell = GridRect {
+                        x: resize.origin_dip.0 + f32::from(c) * stride,
+                        y: resize.origin_dip.1 + f32::from(r) * stride,
+                        width: bicktop_core::tile_style::GRID_UNIT_DIP,
+                        height: bicktop_core::tile_style::GRID_UNIT_DIP,
+                    };
+                    self.round_rect(
+                        grid_rect_to_window(grid, cell, model.scroll),
+                        guide_radius,
+                        clear,
+                        guide_stroke,
+                        self.px(1.0).max(1.0),
+                    );
+                }
+            }
+            let ghost = grid_rect_to_window(grid, ghost_grid, model.scroll);
+            let corner = self.px(model.tile_corner_radius_dip);
+            self.round_rect(
+                ghost,
+                corner,
+                fade(self.accent, 0.22),
+                fade(self.accent, 0.92),
+                self.px(2.0).max(1.5),
+            );
+            let inset = self.px(2.0).max(1.0);
+            let inner = rect(
+                ghost.left + inset,
+                ghost.top + inset,
+                ghost.right - inset,
+                ghost.bottom - inset,
+            );
+            self.round_rect(
+                inner,
+                (corner - inset).max(0.0),
+                clear,
+                fade(TEXT_PRIMARY, 0.45),
+                self.px(1.0).max(1.0),
+            );
+            let label = format!("{cols} × {rows}");
+            let pill_w = self.px(52.0);
+            let pill_h = self.px(22.0);
+            let cx = (ghost.left + ghost.right) * 0.5;
+            let cy = (ghost.top + ghost.bottom) * 0.5;
+            let pill = rect(
+                cx - pill_w * 0.5,
+                cy - pill_h * 0.5,
+                cx + pill_w * 0.5,
+                cy + pill_h * 0.5,
+            );
+            self.round_rect(
+                pill,
+                pill_h * 0.5,
+                fade(color(10, 16, 24), 0.78),
+                fade(self.accent, 0.55),
+                self.px(1.0).max(1.0),
+            );
+            draw_result = self.text_center(&label, SMALL_BOLD, TEXT_PRIMARY, pill);
+        }
+
+        if draw_result.is_ok()
+            && active_drag.is_none()
+            && active_group_drag.is_none()
             && let Some(drawer) = layout.expanded_folder.as_ref()
         {
             draw_result = self.draw_expanded_tile_folder_drawer(model, grid, drawer);
@@ -356,7 +476,7 @@ impl<'a> Painter<'a> {
             if bounds.bottom > grid.grid_top
                 && bounds.top < grid.grid_bottom
                 && bounds.right > grid.grid_left
-                && bounds.left < grid.grid_left + grid.grid_width
+                && bounds.left < grid.viewport_right.max(grid.grid_left + grid.grid_width)
             {
                 let visual = self.canvas_tile_visual(model, tile, tile_index, bounds, false);
                 draw_result = self.draw_lifted_canvas_tile(tile, tile_index, visual, 1.05, 1.0);

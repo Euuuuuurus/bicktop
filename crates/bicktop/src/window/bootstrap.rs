@@ -39,6 +39,8 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // SAFETY: Requesting the current process module requires no pointer input.
     let instance_module = unsafe { GetModuleHandleW(None) }?;
     let instance = HINSTANCE(instance_module.0);
+    let app_icon = crate::logo::create_app_icon(32).unwrap_or_default();
+    let app_icon_sm = crate::logo::create_app_icon(16).unwrap_or_default();
     let class = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
         style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
@@ -46,12 +48,12 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         cbClsExtra: 0,
         cbWndExtra: 0,
         hInstance: instance,
-        hIcon: Default::default(),
+        hIcon: app_icon,
         hCursor: arrow,
         hbrBackground: Default::default(),
         lpszMenuName: PCWSTR::null(),
         lpszClassName: WINDOW_CLASS,
-        hIconSm: Default::default(),
+        hIconSm: app_icon_sm,
     };
     // SAFETY: The class descriptor points at static UTF-16 strings and the
     // callback has the required extern "system" ABI.
@@ -112,6 +114,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         )
     }?;
     _singleton.attach_window(hwnd)?;
+    tray::init_tray(hwnd);
 
     match RegisteredDropTarget::register(hwnd, Arc::clone(&initial.drop_region)) {
         Ok(target) => initial.drop_target = Some(target),

@@ -6,26 +6,26 @@ pub(super) fn build_tile_context_menu(tile: &Tile, unpin_enabled: bool) -> Vec<M
         TileSize::Medium,
         TileSize::Wide,
         TileSize::Large,
-        TileSize::Custom { cols: 2, rows: 1 },
-        TileSize::Custom { cols: 3, rows: 2 },
-        TileSize::Custom { cols: 3, rows: 3 },
-        TileSize::Custom { cols: 6, rows: 2 },
     ];
-    let resize = MenuEntry::submenu(
-        "调整大小",
-        true,
-        sizes
-            .into_iter()
-            .map(|size| {
-                MenuEntry::action(
-                    MenuCommand::Resize(size),
-                    size.display_label(),
-                    true,
-                    tile.size == size,
-                )
-            })
-            .collect(),
-    );
+    let mut resize_items: Vec<MenuEntry> = sizes
+        .into_iter()
+        .map(|size| {
+            MenuEntry::action(
+                MenuCommand::Resize(size),
+                size.display_label(),
+                true,
+                tile.size == size,
+            )
+        })
+        .collect();
+    resize_items.push(MenuEntry::Separator);
+    resize_items.push(MenuEntry::action(
+        MenuCommand::Resize(tile.size),
+        "提示：Alt + 拖拽可自定义磁贴大小",
+        false,
+        false,
+    ));
+    let resize = MenuEntry::submenu("调整大小", true, resize_items);
     const COLOR_LABELS: [&str; 8] = [
         "深蓝", "青绿", "靛紫", "紫红", "赭橙", "墨绿", "莓红", "钢蓝",
     ];
@@ -163,6 +163,12 @@ pub(super) fn build_group_context_menu(collapsed: bool, _bottom_mode: bool) -> V
             false,
         ),
         batch_resize,
+        MenuEntry::action(
+            MenuCommand::CompactGroup,
+            "整理本组磁贴（紧凑排列）",
+            true,
+            false,
+        ),
         MenuEntry::Separator,
         MenuEntry::action(MenuCommand::UnpinGroup, "取消固定整组", true, false),
     ]
@@ -203,6 +209,12 @@ pub(super) fn build_canvas_context_menu(view_mode: ViewMode, import_mode: bool) 
     vec![
         new_tile,
         MenuEntry::action(MenuCommand::CreateGroup, "新建分组", true, false),
+        MenuEntry::action(
+            MenuCommand::CompactTiles,
+            "整理磁贴（紧凑排列）",
+            true,
+            false,
+        ),
         MenuEntry::action(
             MenuCommand::ToggleImportMode,
             "导入模式（防自动收起）",

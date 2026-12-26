@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod config_dir;
 mod desktop;
 mod desktop_tiles;
 mod drop_target;
@@ -9,6 +10,7 @@ mod dump_text;
 mod folders;
 mod gfx;
 mod logging;
+mod logo;
 mod power;
 mod presenter;
 mod render;
@@ -23,6 +25,16 @@ mod ui;
 mod window;
 
 fn main() {
+    if let Some(result) = logo::run_cli_from_args() {
+        match result {
+            Ok(()) => return,
+            Err(error) => {
+                eprintln!("Bicktop 图标导出失败：{error}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if let Some(result) = render::run_bench_cli_from_args() {
         render::shutdown_render_cache();
         match result {

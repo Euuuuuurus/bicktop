@@ -274,11 +274,30 @@ impl SettingsWindowState {
             SettingsControlId::SyncPinnedStartNow => {
                 self.post_parent(crate::window::WM_APP_SYNC_START_PINS);
             }
+            SettingsControlId::SyncUserStartMenu => {
+                self.post_parent(crate::window::WM_APP_SYNC_USER_START_MENU);
+                self.set_title("Bicktop 设置 · 已同步开始菜单快捷方式");
+            }
             SettingsControlId::ManualChooseStartItems => {
                 self.post_parent(crate::window::WM_APP_IMPORT_START_PINS);
             }
             SettingsControlId::ResyncDesktop => {
                 self.post_parent(crate::window::WM_APP_SYNC_START_PINS);
+            }
+            SettingsControlId::ConfigStorage(target) => {
+                if target != crate::config_dir::current_storage_location() {
+                    match crate::config_dir::switch_storage_location(target, &self.settings) {
+                        Ok(new_dir) => {
+                            self.store =
+                                bicktop_core::SettingsStore::new(new_dir.join("settings.json"));
+                            self.set_title("Bicktop 设置 · 已切换配置目录");
+                            self.post_parent(crate::window::WM_APP_SETTINGS_CHANGED);
+                        }
+                        Err(error) => {
+                            self.set_title(&format!("Bicktop 设置 · 切换目录失败：{error}"));
+                        }
+                    }
+                }
             }
             SettingsControlId::ExportBackup => self.export_backup(),
             SettingsControlId::ImportBackup => self.import_backup(),
@@ -336,16 +355,13 @@ impl SettingsWindowState {
                 self.post_parent(crate::window::WM_APP_START_TOGGLE);
             }
             SettingsControlId::OpenConfigDir => {
-                if let Some(dir) = self.store.path().parent() {
-                    open_directory_in_explorer(self.hwnd, &dir.to_string_lossy());
-                }
+                let dir = crate::config_dir::active_config_dir();
+                open_directory_in_explorer(self.hwnd, &dir.to_string_lossy());
             }
             SettingsControlId::OpenLogsDir => {
-                if let Some(dir) = self.store.path().parent() {
-                    let logs = dir.join("logs");
-                    let _ = fs::create_dir_all(&logs);
-                    open_directory_in_explorer(self.hwnd, &logs.to_string_lossy());
-                }
+                let logs = crate::config_dir::active_config_dir().join("logs");
+                let _ = fs::create_dir_all(&logs);
+                open_directory_in_explorer(self.hwnd, &logs.to_string_lossy());
             }
             SettingsControlId::Exit => {
                 self.post_parent(WM_CLOSE);

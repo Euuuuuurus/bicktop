@@ -196,6 +196,7 @@ impl App {
             tile_folder_expand_elapsed_ms: 0,
             tile_folder_expand_duration_ms: 0,
             pending_high_surrogate: None,
+            motion_surface_clean: false,
             window_presenter: None,
         };
         app.refresh_visible_folder_snapshots();

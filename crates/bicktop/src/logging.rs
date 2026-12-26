@@ -2,22 +2,10 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
-
-static LOGGER: OnceLock<Mutex<PathBuf>> = OnceLock::new();
 
 pub fn event(code: &str, fields: &[(&str, i64)]) {
-    let path = LOGGER.get_or_init(|| {
-        let root = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Bicktop")
-            .join("logs");
-        Mutex::new(root)
-    });
-    let Ok(root) = path.lock() else { return };
-    let _ = fs::create_dir_all(&*root);
+    let root = crate::config_dir::active_config_dir().join("logs");
+    let _ = fs::create_dir_all(&root);
     let Ok(mut file) = OpenOptions::new()
         .create(true)
         .append(true)

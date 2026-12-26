@@ -246,12 +246,93 @@ impl App {
         requests
     }
 
+    pub(super) fn consume_raw_clock_ms(&mut self, now: Instant) -> u32 {
+        let Some(previous) = self.last_raw_clock_update else {
+            self.last_raw_clock_update = Some(now);
+            return 0;
+        };
+        let delta_ms = now
+            .saturating_duration_since(previous)
+            .as_millis()
+            .min(u128::from(u32::MAX)) as u32;
+        if delta_ms > 0 {
+            self.last_raw_clock_update =
+                Some(previous + std::time::Duration::from_millis(u64::from(delta_ms)));
+        }
+        delta_ms
+    }
+
     /// Drains finished icon jobs on the UI thread and reconciles the visible
-    /// set before the next render.
+    /// set before the next render when new icons arrived.
     pub fn poll_icon_results(&mut self) -> usize {
         let accepted = self.icons.poll_results();
-        self.sync_visible_icons();
+        if accepted > 0 {
+            self.sync_visible_icons();
+        }
         accepted
+    }
+
+    /// True when only Start open/close window motion is animating and no
+    /// internal tile, list, panel, drag, scroll, hover, or toast transition
+    /// needs a fresh CPU rasterization.
+    #[must_use]
+    pub fn is_pure_window_motion(&self) -> bool {
+        matches!(
+            self.animation_kind,
+            AnimationKind::StartOpen | AnimationKind::StartClose
+        ) && self.animation_active()
+            && self.tile_folder_expand_elapsed_ms >= self.tile_folder_expand_duration_ms
+            && !self.needs_icon_animation()
+            && self.pressed.is_none()
+            && self.active_tile_drag.is_none()
+            && self.active_group_drag.is_none()
+            && self.tile_drag_settle.is_none()
+            && self
+                .size_transition
+                .as_ref()
+                .is_none_or(SizeTransitionState::is_finished)
+            && !self.tile_reveal.is_active()
+            && !self.hover_animation_running()
+            && !(self.animation_scale() > 0.0 && self.hover_visual_tile != self.hovered)
+            && self.rebound.is_none()
+            && !smooth_scroll_is_active(self.scroll_dip, self.scroll_target_dip)
+            && !self.folder_list_scroll.iter().any(|(key, scroll)| {
+                smooth_scroll_is_active(
+                    *scroll,
+                    self.folder_list_scroll_targets
+                        .get(key)
+                        .copied()
+                        .unwrap_or(0.0),
+                )
+            })
+            && !self.canvas_scrollbar_fading()
+            && !self.folder_scrollbar_fading()
+            && !self.wallpaper.is_transitioning()
+            && self.status_text.is_empty()
+            && !self.visible_live_tile_animating()
+            && !self
+                .context_menu
+                .as_ref()
+                .is_some_and(|menu| menu.age_ms < self.scaled_animation_duration(150))
+            && self.closing_context_menu.is_none()
+            && !(self.animation_scale() > 0.0
+                && (self.nav_hover_visual_item != self.hovered_rail_item
+                    || self.nav_press_visual_item != self.pressed_rail_item))
+            && self.previous_view.is_none()
+            && self.closing_nav_panel.is_none()
+            && !(self.nav_panel.is_open() && self.nav_panel_elapsed_ms < self.nav_panel_duration_ms)
+            && !self.search_panel_height_animation_active()
+            && !(self.nav_hover_visual_item.is_some()
+                && self.nav_hover_elapsed_ms < self.scaled_animation_duration(NAV_RAIL_HOVER_MS))
+            && !(self.nav_hover_outgoing_item.is_some()
+                && self.nav_hover_outgoing_elapsed_ms
+                    < self.scaled_animation_duration(NAV_RAIL_HOVER_MS))
+            && !(self.nav_press_visual_item.is_some()
+                && self.nav_press_elapsed_ms < self.scaled_animation_duration(NAV_RAIL_PRESS_MS))
+            && !(self.nav_press_outgoing_item.is_some()
+                && self.nav_press_outgoing_elapsed_ms
+                    < self.scaled_animation_duration(NAV_RAIL_PRESS_MS))
+            && !smooth_scroll_is_active(self.list_scroll_dip, self.list_scroll_target_dip)
     }
 
     #[must_use]
@@ -349,5 +430,24 @@ impl App {
             clock_ms,
             self.scaled_animation_duration(LIVE_TILE_TRANSITION_MS),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animation_clock_preserves_sub_millisecond_remainders() {
+        let mut app = crate::app::tests::test_app_with_board(TileBoard::default());
+        app.system_animations_enabled = true;
+        app.begin_animation(AnimationKind::StartOpen, 260);
+        let base = Instant::now();
+        app.last_raw_clock_update = Some(base);
+        // Five 600 us ticks total 3.0 ms; dropping remainders would record 0 ms.
+        for step in 1..=5 {
+            let _ = app.advance_animation_at(base + std::time::Duration::from_micros(600 * step));
+        }
+        assert_eq!(app.animation_elapsed_ms, 3);
     }
 }

@@ -33,7 +33,7 @@ impl<'a> Painter<'a> {
         // SAFETY: Target and solid brush are live on the UI thread.
         unsafe {
             self.solid.SetColor(&wash);
-            self.target.FillRectangle(&bounds, &self.solid);
+            self.target.FillRectangle(&bounds, self.solid);
         }
         let radius = if model.settings.start_fullscreen {
             0.0
@@ -217,7 +217,7 @@ impl<'a> Painter<'a> {
         };
         unsafe {
             self.solid.SetColor(&wash);
-            self.target.FillRectangle(&bounds, &self.solid);
+            self.target.FillRectangle(&bounds, self.solid);
         }
 
         // Top-left overhead specular sheen + bottom-right cool bounce reflection.

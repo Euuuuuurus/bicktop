@@ -29,6 +29,7 @@ struct ShadowCacheKey {
 struct ShadowWindowState {
     hwnd: HWND,
     last_key: Option<ShadowCacheKey>,
+    last_bounds: Option<(i32, i32, i32, i32)>,
     visible: bool,
 }
 
@@ -98,6 +99,7 @@ fn ensure_shadow_window() -> Result<HWND, String> {
         *slot.borrow_mut() = Some(ShadowWindowState {
             hwnd,
             last_key: None,
+            last_bounds: None,
             visible: false,
         });
     });
@@ -162,16 +164,23 @@ pub(super) fn sync_shadow(
         corner_radius_px: corner_px,
         blur_radius_px: blur_px,
     };
-    let needs_redraw = SHADOW_STATE.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|s| s.last_key != Some(key))
+    let bounds = (rect.left - margin, rect.top - margin, width, height);
+    let (needs_redraw, needs_move) = SHADOW_STATE.with(|slot| {
+        slot.borrow().as_ref().map_or((true, true), |s| {
+            (
+                s.last_key != Some(key),
+                !s.visible || s.last_bounds != Some(bounds),
+            )
+        })
     });
+    if !needs_redraw && !needs_move {
+        return;
+    }
     if needs_redraw {
         let _ = render_shadow_surface(
             shadow_hwnd,
-            rect.left - margin,
-            rect.top - margin,
+            bounds.0,
+            bounds.1,
             width,
             height,
             margin as f32,
@@ -190,8 +199,8 @@ pub(super) fn sync_shadow(
         let _ = SetWindowPos(
             shadow_hwnd,
             Some(owner),
-            rect.left - margin,
-            rect.top - margin,
+            bounds.0,
+            bounds.1,
             width,
             height,
             SWP_NOACTIVATE,
@@ -201,6 +210,7 @@ pub(super) fn sync_shadow(
     SHADOW_STATE.with(|slot| {
         if let Some(state) = slot.borrow_mut().as_mut() {
             state.visible = true;
+            state.last_bounds = Some(bounds);
         }
     });
 }
@@ -271,10 +281,19 @@ fn render_shadow_surface(
         let offset_y = (blur_radius * 0.14).round();
         let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
         let r = corner_radius.min(hx).min(hy).max(0.0);
+        let inner_left = (margin + r).ceil() as i32;
+        let inner_right = (width as f32 - margin - r).floor() as i32;
+        let inner_top = (margin + r).ceil() as i32;
+        let inner_bottom = (height as f32 - margin - r).floor() as i32;
         for py in 0..height {
             let row = py as usize * width as usize;
             let yf = py as f32 + 0.5;
+            let row_in_interior = py >= inner_top && py < inner_bottom && inner_left < inner_right;
             for px in 0..width {
+                if row_in_interior && px == inner_left {
+                    // CreateDIBSection zero-initializes the interior buffer; skip straight to the right border.
+                    break;
+                }
                 let xf = px as f32 + 0.5;
                 let inner_d = rounded_rect_sdf(xf, yf, cx, cy, hx, hy, r);
                 if inner_d <= 0.0 {
@@ -288,6 +307,20 @@ fn render_shadow_surface(
                 let alpha = (a * 255.0).round() as u32;
                 // Premultiplied black: RGB = 0, A = alpha.
                 pixels[row + px as usize] = alpha << 24;
+            }
+            if row_in_interior {
+                for px in inner_right..width {
+                    let xf = px as f32 + 0.5;
+                    let inner_d = rounded_rect_sdf(xf, yf, cx, cy, hx, hy, r);
+                    if inner_d <= 0.0 {
+                        pixels[row + px as usize] = 0;
+                        continue;
+                    }
+                    let sd = rounded_rect_sdf(xf, yf - offset_y, cx, cy, hx, hy, r).max(0.0);
+                    let a = (peak_alpha * (-(sd * sd) * inv_2s2).exp()).clamp(0.0, 1.0);
+                    let alpha = (a * 255.0).round() as u32;
+                    pixels[row + px as usize] = alpha << 24;
+                }
             }
         }
         let dst = POINT { x, y };

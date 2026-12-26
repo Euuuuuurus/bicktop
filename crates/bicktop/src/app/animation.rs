@@ -51,15 +51,7 @@ impl App {
     /// The full elapsed duration feeds live tiles and scrollbar idle clocks,
     /// while visual transitions cap long stalls to keep catch-up frames sane.
     pub fn advance_animation_at(&mut self, now: Instant) -> bool {
-        let raw_delta_ms = self
-            .last_raw_clock_update
-            .map(|previous| {
-                now.saturating_duration_since(previous)
-                    .as_millis()
-                    .min(u128::from(u32::MAX)) as u32
-            })
-            .unwrap_or(0);
-        self.last_raw_clock_update = Some(now);
+        let raw_delta_ms = self.consume_raw_clock_ms(now);
         let changed = self.advance_animation_timelines(raw_delta_ms);
         let menu_changed = self.advance_context_menu_hover(now);
         let status_changed = self.advance_status_toast(now);
@@ -479,11 +471,7 @@ impl App {
     }
 
     pub fn catch_up_wall_clock(&mut self, now: Instant) -> bool {
-        let Some(previous) = self.last_raw_clock_update.replace(now) else {
-            return false;
-        };
-        let elapsed = now.saturating_duration_since(previous);
-        let raw_delta = elapsed.as_millis().min(u128::from(u32::MAX)) as u32;
+        let raw_delta = self.consume_raw_clock_ms(now);
         raw_delta > 0 && self.advance_raw_clocks(raw_delta)
     }
 

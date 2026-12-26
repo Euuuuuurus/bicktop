@@ -186,12 +186,21 @@ impl App {
     }
 
     pub(super) fn apply_tile_size(&mut self, indices: &[usize], size: TileSize) -> bool {
+        let grid = self.geometry().grid;
+        let affected_groups: Vec<String> = indices
+            .iter()
+            .filter_map(|&index| self.tile_board.tiles.get(index).map(|t| t.group.clone()))
+            .collect();
         let old_board = self.tile_board.clone();
-        let old_layout = self.geometry().grid.grouped_layout(&old_board);
+        let old_layout = grid.grouped_layout(&old_board);
         let from_rects = self.size_transition.as_ref().map_or_else(
             || grouped_rect_map(&old_board, &old_layout),
             SizeTransitionState::current_rects,
         );
+        for group_id in affected_groups {
+            self.tile_board
+                .materialize_group_positions(&group_id, grid.columns, grid.tile_gap_dip);
+        }
         let changed = resize_tiles(&mut self.tile_board.tiles, indices, size);
         if changed == 0 {
             return false;
@@ -270,6 +279,43 @@ impl App {
         true
     }
 
+    pub fn compact_all_tiles(&mut self) -> bool {
+        if !self
+            .tile_board
+            .tiles
+            .iter()
+            .any(|tile| tile.grid_col.is_some() || tile.grid_row.is_some())
+        {
+            return false;
+        }
+        self.push_undo_snapshot();
+        if !self.tile_board.compact_all_positions() {
+            return false;
+        }
+        self.reset_canvas_motion_state(false, false);
+        self.tiles_pending = true;
+        self.status_text = "已紧凑整理磁贴（Ctrl+Z 撤销）".to_owned();
+        self.status_is_error = false;
+        true
+    }
+
+    pub fn compact_group_tiles(&mut self, group_id: &str) -> bool {
+        if !self.tile_board.tiles.iter().any(|tile| {
+            tile.group == group_id && (tile.grid_col.is_some() || tile.grid_row.is_some())
+        }) {
+            return false;
+        }
+        self.push_undo_snapshot();
+        if !self.tile_board.compact_group_positions(group_id) {
+            return false;
+        }
+        self.reset_canvas_motion_state(false, false);
+        self.tiles_pending = true;
+        self.status_text = "已紧凑整理本组磁贴（Ctrl+Z 撤销）".to_owned();
+        self.status_is_error = false;
+        true
+    }
+
     pub fn unpin_selected(&mut self) -> bool {
         if self.selection.is_empty() {
             return false;
@@ -284,7 +330,16 @@ impl App {
         } else {
             format!("{} 个磁贴", selected.len())
         };
+        let grid = self.geometry().grid;
+        let affected_groups: Vec<String> = selected
+            .iter()
+            .filter_map(|&index| self.tile_board.tiles.get(index).map(|t| t.group.clone()))
+            .collect();
         self.push_undo_snapshot();
+        for group_id in affected_groups {
+            self.tile_board
+                .materialize_group_positions(&group_id, grid.columns, grid.tile_gap_dip);
+        }
         for index in selected.into_iter().rev() {
             let _ = unpin_tile(&mut self.tile_board, index);
         }

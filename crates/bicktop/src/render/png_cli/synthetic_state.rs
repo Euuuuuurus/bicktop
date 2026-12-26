@@ -79,12 +79,14 @@ pub(super) fn synthetic_active_tile_drag(
         target_index: Some(0),
         after: false,
         merge_into_folder: false,
+        grid_slot: None,
     };
     let previous_target = DragTarget {
         group_id: source.group.clone(),
         target_index: Some(previous_index),
         after: true,
         merge_into_folder: false,
+        grid_slot: None,
     };
     let duration = bicktop_core::tile_ui::DRAG_REORDER_MS;
     let elapsed = (progress.clamp(0.0, 1.0) * duration as f32).round() as u32;
@@ -114,6 +116,7 @@ pub(super) fn synthetic_new_group_tile_drag(
         target_index: Some(5.min(board.tiles.len().saturating_sub(1))),
         after: true,
         merge_into_folder: false,
+        grid_slot: None,
     };
     let duration = bicktop_core::tile_ui::DRAG_REORDER_MS;
     let elapsed = (progress.clamp(0.0, 1.0) * duration as f32).round() as u32;
@@ -212,6 +215,7 @@ pub(super) fn synthetic_tile_drag_settle(
         target_index: Some(0),
         after: false,
         merge_into_folder: false,
+        grid_slot: None,
     };
     if !apply_drag_target(board, source_index, &target) {
         return None;

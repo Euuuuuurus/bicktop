@@ -229,8 +229,29 @@ fn fullscreen_custom_background_hides_radius_control() {
 fn cross_page_settings_search_matches_chinese_english_and_initials() {
     assert!(!search_settings("亚克力").is_empty());
     assert!(!search_settings("shadow").is_empty());
+    assert!(!search_settings("portable").is_empty());
     assert!(!search_settings("ct").is_empty());
     assert!(search_settings("   ").is_empty());
+    let list = SettingsLayout::new_with_settings(
+        SettingsPage::ListAndData,
+        920,
+        640,
+        1.0,
+        0.0,
+        &Settings::default(),
+    );
+    assert!(
+        list.control(SettingsControlId::ConfigStorage(
+            crate::config_dir::ConfigStorageLocation::AppData
+        ))
+        .is_some()
+    );
+    assert!(
+        list.control(SettingsControlId::ConfigStorage(
+            crate::config_dir::ConfigStorageLocation::Portable
+        ))
+        .is_some()
+    );
 }
 
 #[test]

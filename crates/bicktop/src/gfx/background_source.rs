@@ -5,10 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Copies a user-selected image into Bicktop's local application data so the
 /// persisted settings path cannot break when the original file moves.
 pub fn import_background_image(source: &Path) -> Result<PathBuf, String> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA 不可用".to_owned())?;
-    let destination = local_app_data.join("Bicktop").join("backgrounds");
+    let destination = crate::config_dir::active_config_dir().join("backgrounds");
     import_background_image_into(source, &destination)
 }
 

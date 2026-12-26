@@ -8,10 +8,15 @@ use crate::gfx::wallpaper::{
 
 use super::*;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_WALLPAPER_GENERATION: AtomicU64 = AtomicU64::new(1);
+
 /// Cached premultiplied BGRA background. Transparent start materials retain
 /// alpha so DirectComposition composites them over the live screen below.
 #[derive(Clone, Debug)]
 pub struct WallpaperBackground {
+    pub generation: u64,
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
@@ -298,6 +303,7 @@ fn render_background(
         apply_rounded_alpha(&mut pixels, width, height, radius, interior_opacity)?;
     }
     Ok(WallpaperBackground {
+        generation: NEXT_WALLPAPER_GENERATION.fetch_add(1, Ordering::Relaxed),
         width,
         height,
         pixels,

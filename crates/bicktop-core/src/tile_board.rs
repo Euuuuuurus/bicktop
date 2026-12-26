@@ -16,6 +16,7 @@ pub use crate::tile_style::{
 use crate::tiles::natural_name_cmp;
 
 pub const CURRENT_BOARD_SCHEMA_VERSION: u32 = 2;
+pub const MAX_GRID_ROW: u16 = 256;
 pub const DESKTOP_GROUP_ID: &str = "desktop";
 /// Legacy names retained for callers that still describe tile columns.
 pub const GRID_MIN_COLUMNS: u16 = 6;
@@ -267,6 +268,10 @@ pub struct Tile {
     pub last_opened_unix_ms: Option<u64>,
     pub start_pin_id: Option<String>,
     pub start_pin_missing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_col: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_row: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folder_children: Vec<Tile>,
 }
@@ -287,6 +292,8 @@ impl Default for Tile {
             last_opened_unix_ms: None,
             start_pin_id: None,
             start_pin_missing: false,
+            grid_col: None,
+            grid_row: None,
             folder_children: Vec::new(),
         }
     }
@@ -315,6 +322,8 @@ impl Tile {
             last_opened_unix_ms: None,
             start_pin_id: None,
             start_pin_missing: false,
+            grid_col: None,
+            grid_row: None,
             folder_children: Vec::new(),
         }
     }
@@ -487,6 +496,16 @@ impl TileBoard {
                 tile.color_override = None;
             }
             tile.size = tile.size.normalized();
+            match (tile.grid_col, tile.grid_row) {
+                (Some(col), Some(row)) => {
+                    tile.grid_col = Some(col.min(GROUP_UNITS_MAX.saturating_sub(1)));
+                    tile.grid_row = Some(row.min(MAX_GRID_ROW));
+                }
+                _ => {
+                    tile.grid_col = None;
+                    tile.grid_row = None;
+                }
+            }
             tile.custom_icon_path = tile
                 .custom_icon_path
                 .take()
@@ -613,6 +632,8 @@ impl TileBoard {
             folder.target = format!("bicktop:folder:{}-{suffix}", target.id);
             folder.id = stable_tile_id(&folder.target);
         }
+        folder.grid_col = target.grid_col;
+        folder.grid_row = target.grid_row;
         folder.folder_children = vec![target, source];
         let folder_id = folder.id.clone();
         self.tiles[adj_target] = folder;
@@ -631,14 +652,22 @@ impl TileBoard {
             return false;
         }
         let group = self.tiles[folder_pos].group.clone();
+        let folder_pos_coords = (
+            self.tiles[folder_pos].grid_col,
+            self.tiles[folder_pos].grid_row,
+        );
         let mut child = self.tiles[folder_pos].folder_children.remove(child_index);
         child.group = group.clone();
+        child.grid_col = None;
+        child.grid_row = None;
         let insert_at = (folder_pos + 1).min(self.tiles.len());
         self.tiles.insert(insert_at, child);
         let remaining = self.tiles[folder_pos].folder_children.len();
         if remaining == 1 {
             let mut last = self.tiles[folder_pos].folder_children.remove(0);
             last.group = group;
+            last.grid_col = folder_pos_coords.0;
+            last.grid_row = folder_pos_coords.1;
             self.tiles[folder_pos] = last;
         } else if remaining == 0 {
             self.tiles.remove(folder_pos);
@@ -657,9 +686,70 @@ impl TileBoard {
         let mut folder = self.tiles.remove(folder_pos);
         for (offset, mut child) in folder.folder_children.drain(..).enumerate() {
             child.group = folder.group.clone();
+            if offset == 0 {
+                child.grid_col = folder.grid_col;
+                child.grid_row = folder.grid_row;
+            } else {
+                child.grid_col = None;
+                child.grid_row = None;
+            }
             self.tiles.insert(folder_pos + offset, child);
         }
         true
+    }
+
+    /// Pin any unpositioned tiles in `group_id` to their current packed grid
+    /// cells so subsequent moves, resizes, or unpins never shift them.
+    pub fn materialize_group_positions(&mut self, group_id: &str, columns: u16, tile_gap_dip: f32) {
+        let indices: Vec<usize> = self
+            .tiles
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tile)| (tile.group == group_id).then_some(index))
+            .collect();
+        if indices.is_empty()
+            || indices
+                .iter()
+                .all(|&i| self.tiles[i].grid_col.is_some() && self.tiles[i].grid_row.is_some())
+        {
+            return;
+        }
+        let local_tiles: Vec<Tile> = indices.iter().map(|&i| self.tiles[i].clone()).collect();
+        for placement in pack_with_gap(&local_tiles, columns, tile_gap_dip) {
+            if let Some(&global_index) = indices.get(placement.tile_index) {
+                let tile = &mut self.tiles[global_index];
+                if tile.grid_col.is_none() || tile.grid_row.is_none() {
+                    tile.grid_col = Some(placement.column);
+                    tile.grid_row = Some(placement.row);
+                }
+            }
+        }
+    }
+
+    /// Clear explicit grid positions for tiles in `group_id` so they pack compactly.
+    pub fn compact_group_positions(&mut self, group_id: &str) -> bool {
+        let mut changed = false;
+        for tile in &mut self.tiles {
+            if tile.group == group_id && (tile.grid_col.is_some() || tile.grid_row.is_some()) {
+                tile.grid_col = None;
+                tile.grid_row = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Clear explicit grid positions for all tiles so every group packs compactly.
+    pub fn compact_all_positions(&mut self) -> bool {
+        let mut changed = false;
+        for tile in &mut self.tiles {
+            if tile.grid_col.is_some() || tile.grid_row.is_some() {
+                tile.grid_col = None;
+                tile.grid_row = None;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Create an empty Win10 tile folder in `group_id` and return its ID.
@@ -950,10 +1040,87 @@ pub fn pack_with_gap(tiles: &[Tile], columns: u16, tile_gap_dip: f32) -> Vec<Gri
             matches!(tile.size, TileSize::Custom { .. }) || (c > 1 && c % 2 == 1)
         });
     let mut rows: Vec<u16> = Vec::new();
-    let mut cursors: HashMap<(u16, u16), [usize; 13]> = HashMap::new();
-    let mut placements = Vec::with_capacity(tiles.len());
+    let mut placements: Vec<Option<GridPlacement>> = vec![None; tiles.len()];
 
+    let place_at = |rows: &mut Vec<u16>,
+                    tile_index: usize,
+                    row: usize,
+                    column: u16,
+                    column_span: u16,
+                    row_span: u16| {
+        let required_rows = row + usize::from(row_span);
+        if rows.len() < required_rows {
+            rows.resize(required_rows, 0);
+        }
+        let mask = column_mask(column, column_span);
+        for row_mask in &mut rows[row..required_rows] {
+            *row_mask |= mask;
+        }
+        let width = f32::from(column_span) * GRID_UNIT_DIP + f32::from(column_span - 1) * gap;
+        let height = f32::from(row_span) * GRID_UNIT_DIP + f32::from(row_span - 1) * gap;
+        GridPlacement {
+            tile_index,
+            column,
+            row: u16::try_from(row).unwrap_or(u16::MAX),
+            column_span,
+            row_span,
+            rect: GridRect {
+                x: f32::from(column) * stride,
+                y: row as f32 * stride,
+                width,
+                height,
+            },
+        }
+    };
+
+    // Pass 1: honor explicitly placed (grid_col, grid_row) tiles, preserving empty gaps.
     for (tile_index, tile) in tiles.iter().enumerate() {
+        let Some((raw_col, raw_row)) = tile.grid_col.zip(tile.grid_row) else {
+            continue;
+        };
+        let (raw_col_span, row_span) = tile.size.footprint();
+        let column_span = raw_col_span.min(columns).max(1);
+        let row_span = row_span.max(1);
+        let preferred_col = raw_col.min(columns.saturating_sub(column_span));
+        let preferred_row = usize::from(raw_row.min(MAX_GRID_ROW));
+        let (row, column) = if can_place(&rows, preferred_row, preferred_col, column_span, row_span)
+        {
+            (preferred_row, preferred_col)
+        } else {
+            let max_col = columns.saturating_sub(column_span);
+            let mut found = None;
+            let mut candidate_row = preferred_row;
+            while found.is_none() {
+                if can_place(&rows, candidate_row, preferred_col, column_span, row_span) {
+                    found = Some((candidate_row, preferred_col));
+                    break;
+                }
+                for c in 0..=max_col {
+                    if can_place(&rows, candidate_row, c, column_span, row_span) {
+                        found = Some((candidate_row, c));
+                        break;
+                    }
+                }
+                candidate_row += 1;
+            }
+            found.expect("an empty row always accepts a valid tile")
+        };
+        placements[tile_index] = Some(place_at(
+            &mut rows,
+            tile_index,
+            row,
+            column,
+            column_span,
+            row_span,
+        ));
+    }
+
+    // Pass 2: pack remaining unpositioned tiles into the first unoccupied slot.
+    let mut cursors: HashMap<(u16, u16), [usize; 13]> = HashMap::new();
+    for (tile_index, tile) in tiles.iter().enumerate() {
+        if placements[tile_index].is_some() {
+            continue;
+        }
         let (raw_col_span, row_span) = tile.size.footprint();
         let column_span = raw_col_span.min(columns).max(1);
         let row_span = row_span.max(1);
@@ -980,31 +1147,16 @@ pub fn pack_with_gap(tiles: &[Tile], columns: u16, tile_gap_dip: f32) -> Vec<Gri
             column += step;
         }
         let (row, column) = best.expect("an empty row always accepts a valid tile");
-        let required_rows = row + usize::from(row_span);
-        if rows.len() < required_rows {
-            rows.resize(required_rows, 0);
-        }
-        let mask = column_mask(column, column_span);
-        for row_mask in &mut rows[row..required_rows] {
-            *row_mask |= mask;
-        }
-        let width = f32::from(column_span) * GRID_UNIT_DIP + f32::from(column_span - 1) * gap;
-        let height = f32::from(row_span) * GRID_UNIT_DIP + f32::from(row_span - 1) * gap;
-        placements.push(GridPlacement {
+        placements[tile_index] = Some(place_at(
+            &mut rows,
             tile_index,
+            row,
             column,
-            row: u16::try_from(row).unwrap_or(u16::MAX),
             column_span,
             row_span,
-            rect: GridRect {
-                x: f32::from(column) * stride,
-                y: row as f32 * stride,
-                width,
-                height,
-            },
-        });
+        ));
     }
-    placements
+    placements.into_iter().flatten().collect()
 }
 
 fn can_place(rows: &[u16], row: usize, column: u16, column_span: u16, row_span: u16) -> bool {

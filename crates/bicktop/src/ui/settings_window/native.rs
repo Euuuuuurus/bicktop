@@ -329,6 +329,8 @@ fn ensure_class_registered() -> Result<(), String> {
         .get_or_init(|| {
             let (arrow, _, _) = class_cursors();
             let module = unsafe { GetModuleHandleW(None) }.map_err(|error| error.to_string())?;
+            let app_icon = crate::logo::create_app_icon(32).unwrap_or_default();
+            let app_icon_sm = crate::logo::create_app_icon(16).unwrap_or_default();
             let class = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
@@ -336,12 +338,12 @@ fn ensure_class_registered() -> Result<(), String> {
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: HINSTANCE(module.0),
-                hIcon: Default::default(),
+                hIcon: app_icon,
                 hCursor: arrow,
                 hbrBackground: Default::default(),
                 lpszMenuName: PCWSTR::null(),
                 lpszClassName: SETTINGS_WINDOW_CLASS,
-                hIconSm: Default::default(),
+                hIconSm: app_icon_sm,
             };
             let atom = unsafe { RegisterClassExW(&class) };
             if atom == 0 {

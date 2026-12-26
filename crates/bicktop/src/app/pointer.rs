@@ -604,11 +604,17 @@ impl App {
             return false;
         }
         let initial_size = tile.size;
+        let max_cols = grid
+            .columns
+            .saturating_sub(placement.column)
+            .min(u16::from(bicktop_core::CUSTOM_TILE_MAX_COLS))
+            .max(1) as u8;
         self.active_tile_resize = Some(ActiveTileResize {
             tile_index: index,
             origin_dip: (placement.rect.x, placement.rect.y),
             initial_size,
             preview_size: initial_size,
+            max_cols,
         });
         self.status_text = format!("拖动调整磁贴大小：{}", initial_size.display_label());
         self.status_is_error = false;
@@ -635,10 +641,7 @@ impl App {
         let raw_rows = ((y_dip - resize.origin_dip.1 + gap) / stride)
             .ceil()
             .max(1.0) as u8;
-        let max_cols = grid
-            .columns
-            .min(u16::from(bicktop_core::CUSTOM_TILE_MAX_COLS)) as u8;
-        let next = TileSize::custom(raw_cols.min(max_cols), raw_rows);
+        let next = TileSize::custom(raw_cols.min(resize.max_cols), raw_rows);
         if next == resize.preview_size {
             return false;
         }

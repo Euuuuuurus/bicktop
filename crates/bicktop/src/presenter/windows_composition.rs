@@ -266,7 +266,7 @@ pub(super) struct WindowsCompositionSurface {
     d3d_device: ID3D11Device,
     d3d_context: ID3D11DeviceContext,
     _target: DesktopWindowTarget,
-    _root: ContainerVisual,
+    root: ContainerVisual,
     backdrop: SpriteVisual,
     lens: RefCell<Option<super::liquid_lens::LensDisplacementSurface>>,
     pub(super) swap_chain: IDXGISwapChain1,
@@ -358,7 +358,7 @@ impl WindowsCompositionSurface {
             d3d_device: d3d_device.clone(),
             d3d_context: d3d_context.clone(),
             _target: target,
-            _root: root,
+            root,
             backdrop,
             lens: RefCell::new(lens),
             swap_chain,
@@ -491,11 +491,22 @@ impl WindowsCompositionSurface {
             }
         }
         let (offset_y, scale, opacity) = self.last_motion.get();
-        let _ = self.backdrop.SetCenterPoint(Vector3 {
+        let _ = self.root.SetCenterPoint(Vector3 {
             x: self.width as f32 * 0.5,
             y: self.height as f32 * 0.5,
             z: 0.0,
         });
+        let _ = self.root.SetOffset(Vector3 {
+            x: 0.0,
+            y: offset_y,
+            z: 0.0,
+        });
+        let _ = self.root.SetScale(Vector3 {
+            x: scale,
+            y: scale,
+            z: 1.0,
+        });
+        let _ = self.root.SetOpacity(opacity);
         self.last_motion.set((offset_y, scale, opacity));
     }
 
@@ -508,22 +519,22 @@ impl WindowsCompositionSurface {
         {
             return;
         }
-        let _ = self.backdrop.SetCenterPoint(Vector3 {
+        let _ = self.root.SetCenterPoint(Vector3 {
             x: self.width as f32 * 0.5,
             y: self.height as f32 * 0.5,
             z: 0.0,
         });
-        let _ = self.backdrop.SetOffset(Vector3 {
+        let _ = self.root.SetOffset(Vector3 {
             x: 0.0,
             y: offset_y,
             z: 0.0,
         });
-        let _ = self.backdrop.SetScale(Vector3 {
+        let _ = self.root.SetScale(Vector3 {
             x: scale,
             y: scale,
             z: 1.0,
         });
-        let _ = self.backdrop.SetOpacity(opacity);
+        let _ = self.root.SetOpacity(opacity);
         self.last_motion.set((offset_y, scale, opacity));
     }
 }

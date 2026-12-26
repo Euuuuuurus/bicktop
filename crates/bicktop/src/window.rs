@@ -54,6 +54,8 @@ pub const WM_APP_SYNC_START_PINS: u32 = WM_APP + 6;
 pub const WM_APP_START_TOGGLE: u32 = WM_APP + 8;
 pub const WM_APP_IMPORT_START_PINS: u32 = WM_APP + 7;
 pub const WM_APP_REDRAW: u32 = WM_APP + 9;
+pub const WM_APP_TRAY: u32 = WM_APP + 10;
+pub const WM_APP_SYNC_USER_START_MENU: u32 = WM_APP + 11;
 const TIMER_MAINTAIN_DESKTOP: usize = 1;
 const TIMER_ANIMATION: usize = 2;
 const TIMER_SETTINGS: usize = 3;
@@ -93,6 +95,11 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    let taskbar_msg = tray::taskbar_created_message();
+    if taskbar_msg != 0 && message == taskbar_msg {
+        tray::reinstall_tray(hwnd);
+        return LRESULT(0);
+    }
     if message == WM_APP {
         // SAFETY: The pointer is installed for this live HWND on the UI thread.
         let Some(app) = (unsafe { app_pointer(hwnd) }) else {
@@ -190,6 +197,7 @@ unsafe extern "system" fn window_proc(
                 maintain_embedded_mode(hwnd, app);
             }
             app.refresh_metrics();
+            tray::refresh_tray_icon(hwnd);
             sync_animation_timers(hwnd, app);
             invalidate(hwnd);
             LRESULT(0)
@@ -210,6 +218,7 @@ unsafe extern "system" fn window_proc(
                 maintain_embedded_mode(hwnd, app);
             }
             app.refresh_metrics();
+            tray::refresh_tray_icon(hwnd);
             sync_animation_timers(hwnd, app);
             invalidate(hwnd);
             LRESULT(0)
@@ -261,14 +270,13 @@ unsafe extern "system" fn window_proc(
             let _ = app.advance_animation_at(Instant::now());
             consume_start_hide_request(hwnd, app);
             finish_start_exit_if_ready(hwnd, app);
-            update_diagnostic_title(hwnd, app);
-            invalidate(hwnd);
-            sync_animation_timers(hwnd, app);
+            REDRAW_PENDING.store(false, std::sync::atomic::Ordering::Release);
+            render_animation_frame(hwnd, app);
             LRESULT(0)
         }
         WM_APP_REDRAW => {
             REDRAW_PENDING.store(false, std::sync::atomic::Ordering::Release);
-            render_current_frame(hwnd, app);
+            render_animation_frame(hwnd, app);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_SPARSE => {
@@ -280,10 +288,10 @@ unsafe extern "system" fn window_proc(
         }
         WM_TIMER if wparam.0 == TIMER_SETTINGS_WATCH => {
             if app.reload_settings_if_changed() {
+                finalize_hosted_settings_change(hwnd, app);
                 sync_animation_timers(hwnd, app);
                 invalidate(hwnd);
             }
-            finalize_hosted_settings_change(hwnd, app);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_SETTINGS => {
@@ -304,6 +312,10 @@ unsafe extern "system" fn window_proc(
                 app.import_mode = false;
                 toggle_start_popup(hwnd, app);
             }
+            LRESULT(0)
+        }
+        WM_APP_TRAY => {
+            tray::handle_tray_message(hwnd, app, lparam);
             LRESULT(0)
         }
         WM_NCHITTEST
@@ -696,6 +708,12 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
             LRESULT(0)
         }
+        WM_APP_SYNC_USER_START_MENU => {
+            let _ = app.sync_user_start_menu();
+            sync_animation_timers(hwnd, app);
+            invalidate(hwnd);
+            LRESULT(0)
+        }
         WM_APP_ICONS => {
             let _ = app.poll_icon_results();
             sync_animation_timers(hwnd, app);
@@ -747,9 +765,12 @@ mod ime;
 mod input;
 use input::*;
 
+mod pacing;
+use pacing::*;
 mod runtime;
 use runtime::*;
 mod shadow;
+mod tray;
 
 #[cfg(test)]
 mod tests;

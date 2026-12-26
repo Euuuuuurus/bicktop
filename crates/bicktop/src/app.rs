@@ -17,10 +17,10 @@ use bicktop_core::{
     SpatialDirection, TILE_CANVAS_BOTTOM_PADDING_DIP, TILE_CANVAS_SIDE_PADDING_DIP,
     TILE_CANVAS_TOP_PADDING_DIP, TILE_COLOR_PRESETS, Tile, TileBoard, TileBoardStore,
     TileDefaultAction, TileLoadState, TileSelection, TileSize, TileSortMode, TileSourceKind,
-    ViewMode, apply_drag_target, apply_group_drag_target, build_list_view, default_action_for_kind,
+    ViewMode, apply_group_drag_target, build_list_view, default_action_for_kind,
     hit_test_placements, hover_reveal_progress, live_tile_next_wake_ms, live_tile_visual,
     merge_desktop_tiles, move_search_selection, nav_control_progress, nav_pressed_scale,
-    resize_tiles, resolve_drag_target, resolve_group_drag_target, scrollbar_opacity, search_tiles,
+    resize_tiles, resolve_group_drag_target, scrollbar_opacity, search_tiles,
     size_transition::SizeTransitionState, smooth_scroll_is_active, smooth_scroll_step,
     submenu_safe_triangle, tile_press_enter_scale, unpin_tile, visible_tile_indices,
 };
@@ -315,12 +315,13 @@ impl ActiveTileDrag {
 
 /// Live whole-group drag state shared with the renderer. The source uses its
 /// stable group ID so column reordering cannot corrupt the active drag.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActiveTileResize {
     pub tile_index: usize,
     pub origin_dip: (f32, f32),
     pub initial_size: TileSize,
     pub preview_size: TileSize,
+    pub max_cols: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -566,6 +567,7 @@ pub struct App {
     pub tile_folder_expand_elapsed_ms: u32,
     pub tile_folder_expand_duration_ms: u32,
     pending_high_surrogate: Option<u16>,
+    pub(crate) motion_surface_clean: bool,
     pub window_presenter: Option<Presenter>,
 }
 
@@ -597,10 +599,7 @@ fn backspace_rename_text(pending_high: &mut Option<u16>, text: &mut String) -> b
 
 #[must_use]
 pub fn settings_path() -> PathBuf {
-    if let Some(local) = env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(local).join("Bicktop").join("settings.json");
-    }
-    env::temp_dir().join("Bicktop").join("settings.json")
+    crate::config_dir::active_config_dir().join("settings.json")
 }
 
 #[must_use]

@@ -41,17 +41,22 @@ impl App {
             return None;
         }
         let geometry = self.geometry();
-        let scale = geometry.grid.scale.max(0.1);
-        let x_dip = (self.pointer_x as f32 - geometry.grid.grid_left) / scale;
-        let y_dip = (self.pointer_y as f32 - geometry.grid.grid_top) / scale;
-        let layout = geometry.grid.grouped_layout(&self.tile_board);
-        resolve_drag_target(
+        let grid = geometry.grid;
+        let scale = grid.scale.max(0.1);
+        let x_dip = (self.pointer_x as f32 - grid.grid_left) / scale;
+        let y_dip = (self.pointer_y as f32 - grid.grid_top) / scale;
+        let origin = drag.floating_viewport_origin_dip();
+        let layout = grid.grouped_layout(&self.tile_board);
+        bicktop_core::resolve_free_drag_target(
             &self.tile_board,
             &layout,
             drag.source_index,
             x_dip,
             y_dip,
+            origin.0,
+            origin.1,
             self.scroll_dip,
+            grid.tile_gap_dip,
         )
     }
 
@@ -106,13 +111,16 @@ impl App {
         );
         let x_dip = pointer_viewport.0;
         let y_dip = pointer_viewport.1;
-        let target = resolve_drag_target(
+        let target = bicktop_core::resolve_free_drag_target(
             &self.tile_board,
             &layout,
             press.source_index,
             x_dip,
             y_dip,
+            source_viewport_origin.0,
+            source_viewport_origin.1,
             self.scroll_dip,
+            grid.tile_gap_dip,
         );
         let reorder_duration =
             self.scaled_animation_duration(bicktop_core::tile_ui::DRAG_REORDER_MS);
@@ -316,10 +324,25 @@ impl App {
             .as_ref()
             .is_some_and(bicktop_core::DragTarget::is_new_group);
         let (selected_ids, focused_id) = self.selection_tile_ids();
+        let before_board = self.tile_board.clone();
+        let grid = self.geometry().grid;
         let moved = drag.target.as_ref().is_some_and(|target| {
-            apply_drag_target(&mut self.tile_board, drag.source_index, target)
+            bicktop_core::apply_drag_target_in_grid(
+                &mut self.tile_board,
+                drag.source_index,
+                target,
+                grid.columns,
+                grid.tile_gap_dip,
+            )
         });
         if moved {
+            if self.undo_stack.last() != Some(&before_board) {
+                self.undo_stack.push(before_board);
+                if self.undo_stack.len() > 15 {
+                    self.undo_stack.remove(0);
+                }
+                self.redo_stack.clear();
+            }
             self.tile_board.tiles = self.tile_board.tiles.clone();
             self.tile_board.groups = self.tile_board.groups.clone();
             self.restore_selection_tile_ids(&selected_ids, focused_id.as_deref());
@@ -354,7 +377,12 @@ impl App {
         let had_capture = self.dragging_canvas_scrollbar.is_some()
             || self.dragging_folder_scrollbar.is_some()
             || self.active_tile_drag.is_some()
+            || self.active_tile_resize.is_some()
             || self.active_group_drag.is_some();
+        if self.active_tile_resize.take().is_some() {
+            self.clear_regular_status();
+            changed = true;
+        }
         if let Some(drag) = self.active_tile_drag.take() {
             self.begin_drag_settle(&drag);
             changed = true;

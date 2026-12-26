@@ -42,6 +42,29 @@ impl Frame {
         Some(frame)
     }
 
+    pub fn render_live(app: &App, gpu_window_motion: bool) -> Option<Self> {
+        let mut model = RenderModel::from_app(app);
+        model.gpu_window_motion = gpu_window_motion && !frame_trace_enabled();
+        let frame = Self::render_model(&model).ok()?;
+        capture_motion_frame(&frame);
+        Some(frame)
+    }
+
+    pub fn recycle(self) {
+        if self.pixels.capacity() == 0
+            || self.pixels.capacity() > super::cache::MAX_RECYCLED_FRAME_BYTES
+        {
+            return;
+        }
+        RENDER_CACHE.with(|slot| {
+            if let Some(cache) = slot.borrow_mut().as_mut()
+                && self.pixels.capacity() >= cache.recycled_pixels.capacity()
+            {
+                cache.recycled_pixels = self.pixels;
+            }
+        });
+    }
+
     pub(super) fn render_model(model: &RenderModel<'_>) -> Result<Self, String> {
         if model.width == 0
             || model.height == 0
@@ -67,13 +90,20 @@ impl Frame {
                 *slot = Some(RenderCache::new(model.width, model.height)?);
             }
             let cache = slot.as_mut().expect("render cache was initialized");
+            let wallpaper_sync = cache
+                .resources
+                .sync_wallpaper(cache.surface.target(), model);
             cache.surface.begin_draw();
-            let draw_result = Painter::new(cache.surface.target(), &cache.text, model)
-                .and_then(|mut painter| painter.draw(model));
-            let pixels_result = cache.surface.finish();
+            let draw_result = wallpaper_sync.and_then(|()| {
+                let mut painter =
+                    Painter::new(cache.surface.target(), &cache.text, &cache.resources, model);
+                painter.draw(model)
+            });
+            let mut pixels = std::mem::take(&mut cache.recycled_pixels);
+            let pixels_result = cache.surface.finish_into(&mut pixels);
             let result = match (draw_result, pixels_result) {
                 (Err(error), _) => Err(error),
-                (Ok(()), Ok(mut pixels)) => {
+                (Ok(()), Ok(())) => {
                     super::shape_mask::apply_window_shape_mask(&mut pixels, model);
                     Ok(Self {
                         width: model.width,
@@ -143,14 +173,38 @@ impl Frame {
     }
 }
 
+pub(crate) fn current_window_motion(app: &App) -> BackdropMotion {
+    compute_window_motion(
+        app.animation_kind,
+        app.animation_progress(),
+        app.settings.start_animation,
+        app.settings.run_mode,
+        app.height.max(1) as u32,
+    )
+}
+
 pub(super) fn start_window_motion(model: &RenderModel<'_>) -> BackdropMotion {
-    if !matches!(
+    compute_window_motion(
         model.animation_kind,
+        model.animation_progress,
+        model.settings.start_animation,
+        model.settings.run_mode,
+        model.height,
+    )
+}
+
+fn compute_window_motion(
+    animation_kind: AnimationKind,
+    animation_progress: f32,
+    start_animation: bicktop_core::StartAnimation,
+    run_mode: bicktop_core::RunMode,
+    height: u32,
+) -> BackdropMotion {
+    if !matches!(
+        animation_kind,
         AnimationKind::StartOpen | AnimationKind::StartClose
     ) {
-        if model.settings.run_mode == bicktop_core::RunMode::Start
-            && crate::start_mode::is_exit_pending()
-        {
+        if run_mode == bicktop_core::RunMode::Start && crate::start_mode::is_exit_pending() {
             return BackdropMotion {
                 offset_y: 0.0,
                 scale: 1.0,
@@ -159,8 +213,8 @@ pub(super) fn start_window_motion(model: &RenderModel<'_>) -> BackdropMotion {
         }
         return BackdropMotion::IDENTITY;
     }
-    let t = model.animation_progress.clamp(0.0, 1.0);
-    let (eased, opacity) = match model.animation_kind {
+    let t = animation_progress.clamp(0.0, 1.0);
+    let (eased, opacity) = match animation_kind {
         AnimationKind::StartOpen => {
             let inv = 1.0 - t;
             (1.0 - inv * inv * inv * inv, 1.0 - inv * inv * inv)
@@ -171,9 +225,9 @@ pub(super) fn start_window_motion(model: &RenderModel<'_>) -> BackdropMotion {
         }
         _ => (1.0, 1.0),
     };
-    match model.settings.start_animation {
+    match start_animation {
         bicktop_core::StartAnimation::Slide => BackdropMotion {
-            offset_y: (1.0 - eased) * (model.height as f32 * 0.14).clamp(48.0, 140.0),
+            offset_y: (1.0 - eased) * (height as f32 * 0.14).clamp(48.0, 140.0),
             scale: 1.0,
             opacity,
         },
@@ -188,7 +242,7 @@ pub(super) fn start_window_motion(model: &RenderModel<'_>) -> BackdropMotion {
             opacity,
         },
         bicktop_core::StartAnimation::Spring => {
-            let spring = if model.animation_kind == AnimationKind::StartOpen {
+            let spring = if animation_kind == AnimationKind::StartOpen {
                 // Damped spring overshoot (~1.05 peak) for crisp open feel.
                 1.0 - (-6.5 * t).exp() * (9.0 * t).cos()
             } else {
@@ -208,7 +262,15 @@ fn backdrop_motion(model: &RenderModel<'_>) -> BackdropMotion {
     start_window_motion(model)
 }
 
+pub(crate) fn frame_trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("BICKTOP_FRAME_TRACE_DIR").is_some())
+}
+
 fn capture_motion_frame(frame: &Frame) {
+    if !frame_trace_enabled() {
+        return;
+    }
     let Some(directory) = std::env::var_os("BICKTOP_FRAME_TRACE_DIR") else {
         return;
     };
@@ -245,6 +307,7 @@ impl<'a> RenderModel<'a> {
             tile_preview: None,
             selection: app.selection.clone(),
             active_tile_drag: app.active_tile_drag.clone(),
+            active_tile_resize: app.active_tile_resize,
             active_group_drag: app.active_group_drag.clone(),
             tile_drag_settle: app.tile_drag_settle.clone(),
             icons: Some(&app.icons),
@@ -393,6 +456,7 @@ impl<'a> RenderModel<'a> {
             context_menu_enter_duration_ms: app.scaled_animation_duration(150),
             context_menu_exit_elapsed_ms: app.context_menu_exit_elapsed_ms,
             context_menu_exit_duration_ms: app.scaled_animation_duration(110),
+            gpu_window_motion: false,
         }
     }
 
