@@ -1,3 +1,5 @@
+use std::ffi::c_void;
+use std::path::Path;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::Duration;
 
@@ -5,17 +7,18 @@ use bicktop_core::RunMode;
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM,
 };
-use windows::Win32::System::DataExchange::{GlobalAddAtomW, GlobalDeleteAtom};
+use windows::Win32::System::DataExchange::{COPYDATASTRUCT, GlobalAddAtomW, GlobalDeleteAtom};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetPropW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetPropW,
-    WM_APP,
+    WM_APP, WM_COPYDATA,
 };
 use windows::core::{BOOL, PCWSTR};
 
 const DEFAULT_MUTEX_NAME: &str = "Local\\Bicktop.Singleton";
 const MUTEX_ENV: &str = "BICKTOP_SINGLETON_NAME";
 const FORWARD_SUMMON: u32 = 4;
+pub const COPYDATA_ADD_TILE: usize = 0x4254_0001;
 static FORWARD_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 pub struct SingletonGuard {
@@ -72,6 +75,45 @@ pub fn acquire(mode_override: Option<RunMode>) -> Result<SingletonResult, String
     let _ = unsafe { GlobalDeleteAtom(property) };
     forward_to_primary(&wide, mode_override)?;
     Ok(SingletonResult::Forwarded)
+}
+
+pub fn forward_add_tile(path: &Path) -> bool {
+    let name = std::env::var(MUTEX_ENV).unwrap_or_else(|_| DEFAULT_MUTEX_NAME.to_owned());
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: wide is NUL-terminated for the duration of the call.
+    let property = unsafe { GlobalAddAtomW(PCWSTR(wide.as_ptr())) };
+    if property == 0 {
+        return false;
+    }
+    let delivered = match locate_primary_window(property) {
+        Ok(window) if !window.0.is_null() => {
+            let text = path.to_string_lossy();
+            let bytes = text.as_bytes();
+            let payload = COPYDATASTRUCT {
+                dwData: COPYDATA_ADD_TILE,
+                cbData: bytes.len() as u32,
+                lpData: bytes.as_ptr().cast_mut().cast::<c_void>(),
+            };
+            // SAFETY: Synchronous WM_COPYDATA sends a read-only UTF-8 slice to the live primary HWND.
+            let mut result: usize = 0;
+            let sent = unsafe {
+                SendMessageTimeoutW(
+                    window,
+                    WM_COPYDATA,
+                    WPARAM(0),
+                    LPARAM((&payload as *const COPYDATASTRUCT) as isize),
+                    SMTO_ABORTIFHUNG,
+                    1500,
+                    Some(&mut result),
+                )
+            };
+            sent.0 != 0 && result != 0
+        }
+        _ => false,
+    };
+    // SAFETY: Releases the temporary atom reference acquired above.
+    let _ = unsafe { GlobalDeleteAtom(property) };
+    delivered
 }
 
 fn forward_to_primary(name: &[u16], mode_override: Option<RunMode>) -> Result<(), String> {

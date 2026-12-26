@@ -190,6 +190,7 @@ impl App {
             last_shell_launch: None,
             settings_open_requested: false,
             start_hide_requested: false,
+            windows_search_pending: false,
             ime_composition: String::new(),
             import_mode: false,
             expanded_tile_folder: None,

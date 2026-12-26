@@ -1,10 +1,20 @@
 use super::*;
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 
+static SYSTEM_IMAGE_LIST_LOCK: Mutex<()> = Mutex::new(());
+
 pub(super) fn load_icon(target: &str, kind: TileSourceKind, pixel_size: u16) -> Option<IconPixels> {
+    load_icon_inner(target, kind, pixel_size, 0)
+}
+
+pub(super) fn load_icon_inner(
+    target: &str,
+    kind: TileSourceKind,
+    pixel_size: u16,
+    depth: u8,
+) -> Option<IconPixels> {
     if is_shortcut_path(target) {
-        return load_with_system_icon_index(target, pixel_size)
-            .or_else(|| load_with_file_info(target, pixel_size));
+        return super::shortcut::load_shortcut_icon(target, pixel_size, depth);
     }
     if kind == TileSourceKind::Application {
         return load_with_system_icon_index(target, pixel_size)
@@ -16,11 +26,7 @@ pub(super) fn load_icon(target: &str, kind: TileSourceKind, pixel_size: u16) -> 
 }
 
 pub(super) fn is_shortcut_path(target: &str) -> bool {
-    target.rsplit_once('.').is_some_and(|(_, extension)| {
-        extension
-            .trim_end_matches(['/', '\\'])
-            .eq_ignore_ascii_case("lnk")
-    })
+    super::shortcut::is_shortcut_or_link(target)
 }
 
 pub(super) fn load_with_shell_item(
@@ -50,10 +56,12 @@ pub(super) fn load_with_shell_item(
 }
 
 pub(super) fn load_with_system_icon_index(target: &str, pixel_size: u16) -> Option<IconPixels> {
+    let _guard = SYSTEM_IMAGE_LIST_LOCK.lock().ok()?;
     let wide = wide_null(target);
     let mut info = SHFILEINFOW::default();
     // SAFETY: The path is NUL-terminated and `info` is a valid output buffer.
-    // SYSICONINDEX returns the target icon index without shortcut overlay flags.
+    // SYSICONINDEX returns the target icon index without shortcut overlay flags,
+    // and SYSTEM_IMAGE_LIST_LOCK serializes access to the process-global image list.
     let result = unsafe {
         SHGetFileInfoW(
             PCWSTR(wide.as_ptr()),
@@ -66,20 +74,30 @@ pub(super) fn load_with_system_icon_index(target: &str, pixel_size: u16) -> Opti
     if result == 0 || info.iIcon < 0 {
         return None;
     }
-    let list_index = if pixel_size <= 32 {
-        SHIL_LARGE
+    // Strip any upper overlay index bits so GetIcon never draws an overlay arrow.
+    let base_index = info.iIcon & 0x00FF_FFFF;
+    let candidates: &[u32] = if pixel_size <= 32 {
+        &[SHIL_LARGE, SHIL_EXTRALARGE]
     } else if pixel_size <= 48 {
-        SHIL_EXTRALARGE
+        &[SHIL_EXTRALARGE, SHIL_LARGE]
     } else {
-        SHIL_JUMBO
+        &[SHIL_JUMBO, SHIL_EXTRALARGE, SHIL_LARGE]
     };
-    // SAFETY: SHGetImageList returns a shell-owned COM image list for a SHIL_* size.
-    let image_list: IImageList = unsafe { SHGetImageList(list_index as i32) }.ok()?;
-    // SAFETY: The image-list index came from SHGetFileInfoW and TRANSPARENT
-    // asks the shell to return the full icon with its alpha mask intact.
-    let icon = unsafe { image_list.GetIcon(info.iIcon, ILD_TRANSPARENT.0) }.ok()?;
-    let icon_guard = IconGuard(icon);
-    icon_to_pixels(icon_guard.0, pixel_size)
+    for &list_index in candidates {
+        // SAFETY: SHGetImageList returns a shell-owned COM image list for a SHIL_* size.
+        let Ok(image_list): Result<IImageList, _> = (unsafe { SHGetImageList(list_index as i32) })
+        else {
+            continue;
+        };
+        // SAFETY: `base_index` came from SHGetFileInfoW with overlay bits masked out.
+        if let Ok(icon) = unsafe { image_list.GetIcon(base_index, ILD_TRANSPARENT.0) } {
+            let icon_guard = IconGuard(icon);
+            if let Some(pixels) = icon_to_pixels(icon_guard.0, pixel_size) {
+                return Some(pixels);
+            }
+        }
+    }
+    None
 }
 pub(super) fn load_with_file_info(target: &str, pixel_size: u16) -> Option<IconPixels> {
     let wide = wide_null(target);

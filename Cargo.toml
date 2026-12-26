@@ -2,6 +2,7 @@
 members = [
     "crates/bicktop-core",
     "crates/bicktop",
+    "crates/bicktop-installer",
 ]
 resolver = "3"
 

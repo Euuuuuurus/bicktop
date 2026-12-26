@@ -292,10 +292,15 @@ fn five_rail_items_switch_views_and_open_actions() {
     let geometry = app.geometry();
     assert_eq!(app.view_mode, ViewMode::Tiles);
 
-    for (item, panel) in [
-        (RailItem::Search, NavPanel::Search),
-        (RailItem::Power, NavPanel::Power),
-    ] {
+    let (search_x, search_y) = rect_center(&geometry.rail_item_rect(RailItem::Search));
+    assert!(app.on_lbutton_down(search_x, search_y, false, false));
+    assert!(app.on_lbutton_up(search_x, search_y));
+    assert!(app.windows_search_pending);
+    assert_eq!(app.nav_panel, NavPanel::Closed);
+    app.windows_search_pending = false;
+
+    {
+        let (item, panel) = (RailItem::Power, NavPanel::Power);
         let rect = geometry.rail_item_rect(item);
         let (x, y) = rect_center(&rect);
         assert!(app.on_lbutton_down(x, y, false, false));
@@ -336,10 +341,10 @@ fn clicking_outside_an_open_navigation_panel_closes_it_without_selection_leak() 
     let geometry = app.geometry();
     let click_x = geometry.grid.viewport_right.round() as i32 - 24;
     let click_y = (geometry.grid.grid_top + 24.0 * geometry.grid.scale).round() as i32;
-    let (search_x, search_y) = rect_center(&geometry.rail_item_rect(RailItem::Search));
-    assert!(app.on_lbutton_down(search_x, search_y, false, false));
-    assert!(app.on_lbutton_up(search_x, search_y));
-    assert_eq!(app.nav_panel, NavPanel::Search);
+    let (power_x, power_y) = rect_center(&geometry.rail_item_rect(RailItem::Power));
+    assert!(app.on_lbutton_down(power_x, power_y, false, false));
+    assert!(app.on_lbutton_up(power_x, power_y));
+    assert_eq!(app.nav_panel, NavPanel::Power);
 
     assert!(app.on_lbutton_down(click_x, click_y, false, false));
     assert_eq!(app.nav_panel, NavPanel::Closed);
@@ -347,14 +352,14 @@ fn clicking_outside_an_open_navigation_panel_closes_it_without_selection_leak() 
 }
 
 #[test]
-fn start_canvas_click_passes_through_search_panel_and_opens_on_release() {
+fn start_canvas_click_passes_through_power_panel_and_opens_on_release() {
     let mut app = test_app_with_board(TileBoard {
         tiles: small_tiles(1),
         ..TileBoard::default()
     });
     app.run_mode = RunMode::Start;
     app.settings.run_mode = RunMode::Start;
-    app.open_start_search();
+    app.open_nav_panel(NavPanel::Power);
     let geometry = app.geometry();
     let placement = geometry
         .grid
@@ -485,9 +490,7 @@ fn rail_and_panel_consume_wheel_input_without_scrolling_the_canvas() {
     assert_eq!(app.scroll_target_dip, before);
 
     let geometry = app.geometry();
-    let (search_x, search_y) = rect_center(&geometry.rail_item_rect(RailItem::Search));
-    assert!(app.on_lbutton_down(search_x, search_y, false, false));
-    assert!(app.on_lbutton_up(search_x, search_y));
+    app.open_nav_panel(NavPanel::Search);
     let (panel_x, panel_y) = rect_center(&geometry.search_panel);
     assert!(app.on_wheel(panel_x, panel_y, -120));
     assert_eq!(app.scroll_target_dip, before);

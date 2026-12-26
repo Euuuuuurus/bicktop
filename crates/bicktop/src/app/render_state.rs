@@ -183,7 +183,7 @@ impl App {
                         }
                     }
                 }
-                TileSize::Wide => push(icon_target, icon_kind, MEDIUM_ICON_DIP),
+                TileSize::Wide => push(icon_target, icon_kind, WIDE_ICON_DIP),
                 TileSize::Large if tile.kind == TileSourceKind::Folder => {
                     push(&tile.target, tile.kind, LARGE_HEADER_ICON_DIP);
                     push(&tile.target, tile.kind, LARGE_ICON_DIP);
@@ -232,14 +232,14 @@ impl App {
                 }
                 TileSize::Custom { cols, rows } => {
                     let min_span = cols.min(rows);
-                    let icon_dip = if min_span <= 1 {
-                        SMALL_ICON_DIP
+                    if min_span <= 1 {
+                        push(icon_target, icon_kind, SMALL_ICON_DIP);
                     } else if min_span >= 4 {
-                        LARGE_ICON_DIP
+                        push(icon_target, icon_kind, LARGE_HEADER_ICON_DIP);
+                        push(icon_target, icon_kind, LARGE_ICON_DIP);
                     } else {
-                        MEDIUM_ICON_DIP
-                    };
-                    push(icon_target, icon_kind, icon_dip);
+                        push(icon_target, icon_kind, MEDIUM_ICON_DIP);
+                    }
                 }
             }
         }

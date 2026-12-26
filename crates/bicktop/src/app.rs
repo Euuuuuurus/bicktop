@@ -52,7 +52,7 @@ use crate::folders::{FolderReadResult, FolderReadSpec, FolderService, FolderWatc
 use crate::gfx::icons::{
     IconRequestSpec, IconService, LARGE_FOLDER_ITEM_ICON_DIP, LARGE_HEADER_ICON_DIP,
     LARGE_ICON_DIP, MEDIUM_FOLDER_ITEM_ICON_DIP, MEDIUM_FOLDER_PREVIEW_COUNT, MEDIUM_ICON_DIP,
-    SMALL_ICON_DIP, icon_pixel_bucket,
+    SMALL_ICON_DIP, WIDE_ICON_DIP, icon_pixel_bucket,
 };
 use crate::presenter::Presenter;
 use crate::ui::list_view::{
@@ -561,6 +561,7 @@ pub struct App {
     pub last_shell_launch: Option<ShellLaunch>,
     pub settings_open_requested: bool,
     pub start_hide_requested: bool,
+    pub windows_search_pending: bool,
     pub ime_composition: String,
     pub import_mode: bool,
     pub expanded_tile_folder: Option<String>,

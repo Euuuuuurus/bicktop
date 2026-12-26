@@ -331,6 +331,10 @@ impl SettingsWindowState {
                 self.settings.launch_on_startup = !self.settings.launch_on_startup;
                 self.save_and_notify();
             }
+            SettingsControlId::ContextMenuSwitch => {
+                self.settings.context_menu_enabled = !self.settings.context_menu_enabled;
+                self.save_and_notify();
+            }
             SettingsControlId::StartWinKeySwitch => {
                 self.settings.start_win_key_enabled = !self.settings.start_win_key_enabled;
                 self.save_and_notify();

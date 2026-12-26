@@ -27,13 +27,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, SW_HIDE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
     SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
-    WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-    WM_GETMINMAXINFO, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT,
-    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST,
-    WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER,
-    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    WM_COPYDATA, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+    WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_SYSKEYDOWN,
+    WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR, w};
 
@@ -375,6 +375,7 @@ unsafe extern "system" fn window_proc(
             let changed = app.on_lbutton_up(x, y);
             consume_settings_open_request(hwnd, app);
             consume_start_hide_request(hwnd, app);
+            consume_windows_search_request(hwnd, app);
             if changed {
                 sync_animation_timers(hwnd, app);
                 update_diagnostic_title(hwnd, app);
@@ -497,11 +498,10 @@ unsafe extern "system" fn window_proc(
         }
         WM_IME_SETCONTEXT => ime::on_ime_set_context(hwnd, message, wparam, lparam),
         WM_IME_STARTCOMPOSITION => {
-            if app.rename_state.is_none()
-                && app.nav_panel != crate::app::NavPanel::Search
-                && app.run_mode == bicktop_core::RunMode::Start
-            {
-                app.open_start_search();
+            if app.rename_state.is_none() {
+                app.request_windows_search();
+                consume_windows_search_request(hwnd, app);
+                return LRESULT(0);
             }
             let anchor = app.geometry().nav_search_input_row();
             ime::sync_ime_anchor(hwnd, anchor);
@@ -561,11 +561,12 @@ unsafe extern "system" fn window_proc(
                 }
                 return LRESULT(0);
             }
-            if app.bottom_mode
+            if (app.bottom_mode || app.run_mode == bicktop_core::RunMode::Start)
                 && !(0x0000..=0x001f).contains(&unit)
                 && unit != 0x007f
                 && app.begin_search_with_utf16(unit)
             {
+                consume_windows_search_request(hwnd, app);
                 sync_animation_timers(hwnd, app);
                 invalidate(hwnd);
                 return LRESULT(0);
@@ -635,6 +636,7 @@ unsafe extern "system" fn window_proc(
             }
             if !app.bottom_mode && handle_key(app, key) {
                 consume_start_hide_request(hwnd, app);
+                consume_windows_search_request(hwnd, app);
                 app.keyboard_focus_visible = true;
                 sync_animation_timers(hwnd, app);
                 schedule_pending_persist(hwnd, app);
@@ -736,6 +738,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
             LRESULT(0)
         }
+        WM_COPYDATA => handle_copy_data(hwnd, app, lparam),
         WM_CLOSE => {
             app.persist_pending();
             // SAFETY: The close request targets this live window on its own UI thread.

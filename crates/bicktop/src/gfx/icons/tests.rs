@@ -220,6 +220,162 @@ fn shortcut_icon_pixels_match_target_without_overlay() {
 fn lnk_detection_is_case_insensitive_and_path_safe() {
     assert!(is_shortcut_path("C:/Users/Test/App.LNK"));
     assert!(is_shortcut_path("C:/Users/Test/App.lnk"));
+    assert!(is_shortcut_path("C:/Users/Test/Game.URL"));
+    assert!(is_shortcut_path("C:/Users/Test/App.appref-ms"));
     assert!(!is_shortcut_path("C:/Users/Test/App.exe"));
     assert!(!is_shortcut_path("C:/Users/Test/lnk"));
+}
+
+#[test]
+fn lnk_shortcut_matches_target_across_sizes_and_concurrent_loads() {
+    let _com = crate::gfx::ComGuard::new();
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    let target = std::path::PathBuf::from(
+        std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into()),
+    )
+    .join("System32\\notepad.exe");
+    assert!(target.is_file(), "missing target: {}", target.display());
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "bicktop-shortcut-multi-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).expect("create test directory");
+    let shortcut = directory.join("Notepad.lnk");
+    let target_wide = wide_null(&target.to_string_lossy());
+    let shortcut_wide = wide_null(&shortcut.to_string_lossy());
+    // SAFETY: COM is initialized by ComGuard and both UTF-16 paths are live.
+    let link: IShellLinkW = unsafe {
+        CoCreateInstance(
+            &ShellLink,
+            None::<&windows::core::IUnknown>,
+            CLSCTX_INPROC_SERVER,
+        )
+    }
+    .expect("create shell link");
+    // SAFETY: The link is live and target_wide is NUL-terminated.
+    unsafe { link.SetPath(PCWSTR(target_wide.as_ptr())) }.expect("set shortcut target");
+    let persist: IPersistFile = link.cast().expect("IPersistFile");
+    // SAFETY: The destination is a unique writable temporary path.
+    unsafe { persist.Save(PCWSTR(shortcut_wide.as_ptr()), true) }.expect("save shortcut");
+
+    let target_str = target.to_string_lossy().into_owned();
+    let shortcut_str = shortcut.to_string_lossy().into_owned();
+    for size in [32_u16, 48, 96] {
+        let expected =
+            load_icon(&target_str, TileSourceKind::Application, size).expect("target icon");
+        let actual = load_icon(&shortcut_str, TileSourceKind::File, size).expect("shortcut icon");
+        assert_eq!(
+            actual.pixels, expected.pixels,
+            "shortcut icon at {size}px must match target pixels without overlay arrow"
+        );
+    }
+
+    // 16 concurrent loads at the 32px Small-tile bucket.
+    let expected_32 =
+        load_icon(&target_str, TileSourceKind::Application, 32).expect("target icon 32");
+    let handles: Vec<_> = (0..16)
+        .map(|_| {
+            let path = shortcut_str.clone();
+            std::thread::spawn(move || {
+                let _com = crate::gfx::ComGuard::new();
+                load_icon(&path, TileSourceKind::Application, 32)
+            })
+        })
+        .collect();
+    for handle in handles {
+        let actual = handle.join().expect("thread").expect("concurrent lnk icon");
+        assert_eq!(actual.pixels, expected_32.pixels);
+    }
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn lnk_with_explicit_icon_location_and_url_shortcuts_load_cleanly() {
+    let _com = crate::gfx::ComGuard::new();
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    let shell32 = std::path::PathBuf::from(&windir).join("System32\\shell32.dll");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "bicktop-shortcut-custom-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).expect("create test directory");
+
+    let custom_lnk = directory.join("CustomIcon.lnk");
+    let shell32_wide = wide_null(&shell32.to_string_lossy());
+    let lnk_wide = wide_null(&custom_lnk.to_string_lossy());
+    let link: IShellLinkW = unsafe {
+        CoCreateInstance(
+            &ShellLink,
+            None::<&windows::core::IUnknown>,
+            CLSCTX_INPROC_SERVER,
+        )
+    }
+    .expect("create shell link");
+    unsafe {
+        link.SetPath(PCWSTR(shell32_wide.as_ptr()))
+            .expect("set path");
+        link.SetIconLocation(PCWSTR(shell32_wide.as_ptr()), 3)
+            .expect("set icon location");
+    }
+    let persist: IPersistFile = link.cast().expect("IPersistFile");
+    unsafe { persist.Save(PCWSTR(lnk_wide.as_ptr()), true) }.expect("save custom lnk");
+
+    for size in [32_u16, 48] {
+        let extracted = super::shortcut::extract_icon_resource(&shell32.to_string_lossy(), 3, size)
+            .expect("shell32 resource icon");
+        let actual =
+            load_icon(&custom_lnk.to_string_lossy(), TileSourceKind::File, size).expect("lnk icon");
+        assert_eq!(actual.pixels, extracted.pixels);
+    }
+
+    // .url with explicit IconFile
+    let url_with_icon = directory.join("WithIcon.url");
+    let content = format!(
+        "[InternetShortcut]\r\nURL=https://example.com\r\nIconFile={}\r\nIconIndex=3\r\n",
+        shell32.display()
+    );
+    std::fs::write(&url_with_icon, content).expect("write url with icon");
+    for size in [32_u16, 48] {
+        let extracted = super::shortcut::extract_icon_resource(&shell32.to_string_lossy(), 3, size)
+            .expect("shell32 resource icon");
+        let actual = load_icon(&url_with_icon.to_string_lossy(), TileSourceKind::File, size)
+            .expect("url icon");
+        assert_eq!(actual.pixels, extracted.pixels);
+    }
+
+    // .url without IconFile falls back to overlay-free system image list.
+    let url_plain = directory.join("Plain.url");
+    std::fs::write(
+        &url_plain,
+        "[InternetShortcut]\r\nURL=https://example.com\r\n",
+    )
+    .expect("write plain url");
+    assert!(is_shortcut_path(&url_plain.to_string_lossy()));
+    assert!(load_icon(&url_plain.to_string_lossy(), TileSourceKind::File, 32).is_some());
+
+    // URL parser unit check for UTF-16LE BOM.
+    let utf16_text = "[InternetShortcut]\r\nURL=https://example.com\r\nIconFile=%WINDIR%\\System32\\shell32.dll\r\nIconIndex=12\r\n";
+    let mut utf16_bytes = vec![0xFF, 0xFE];
+    for unit in utf16_text.encode_utf16() {
+        utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    let parsed = super::shortcut::parse_url_icon_location(&utf16_bytes).expect("parse utf16 url");
+    assert_eq!(parsed.1, 12);
+    assert!(parsed.0.contains("shell32.dll"));
+
+    let _ = std::fs::remove_dir_all(&directory);
 }

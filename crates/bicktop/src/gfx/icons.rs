@@ -54,7 +54,7 @@ const COMPLETION_QUEUE_CAPACITY: usize = 256;
 const MODIFIED_PROBE_TTL_MS: u64 = 1_500;
 const MODIFIED_PROBE_LIMIT: usize = 1024;
 const PLACEHOLDER_FALLBACK_ACCENT: [u8; 3] = [38, 116, 172];
-const ICON_EXTRACTOR_VERSION: u16 = 2;
+const ICON_EXTRACTOR_VERSION: u16 = 3;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct IconLookupKey {
@@ -350,6 +350,41 @@ impl IconService {
         }
     }
 
+    /// Returns the exact cached icon bucket when available, otherwise the
+    /// closest cached bucket for the same `(target, kind)` so transitional
+    /// sizes do not flicker back to placeholders.
+    #[must_use]
+    pub fn get_nearest(
+        &self,
+        target: &str,
+        kind: TileSourceKind,
+        pixel_size: u16,
+    ) -> Option<&IconPixels> {
+        if let Some(exact) = self.lookup(target, kind, pixel_size) {
+            return Some(exact);
+        }
+        let target_key = normalize_target_key(target);
+        let desired = i32::from(icon_bucket_for_pixels(pixel_size));
+        self.cache
+            .iter()
+            .filter_map(|(key, entry)| {
+                if key.target_key != target_key
+                    || key.kind != kind
+                    || key.extractor_version != ICON_EXTRACTOR_VERSION
+                {
+                    return None;
+                }
+                let CachedPayload::Ready(image) = &entry.payload else {
+                    return None;
+                };
+                let delta = (i32::from(key.pixel_size) - desired).abs();
+                let prefer_larger = i32::from(key.pixel_size) < desired;
+                Some(((delta, prefer_larger), image))
+            })
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, image)| image)
+    }
+
     #[must_use]
     pub fn is_loading(&self, target: &str, kind: TileSourceKind, pixel_size: u16) -> bool {
         let lookup = IconLookupKey {
@@ -538,6 +573,7 @@ fn take_cancelled(cancelled: &Mutex<HashSet<u64>>, id: u64) -> bool {
 }
 
 mod image;
+mod shortcut;
 use image::{load_icon, validate_icon_dimensions};
 
 fn finalize_icon_pixels(

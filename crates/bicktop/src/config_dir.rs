@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use bicktop_core::{Settings, SettingsStore};
 
 pub const PORTABLE_MARKER: &str = "bicktop.portable";
+pub const CUSTOM_CONFIG_PATH_MARKER: &str = "bicktop.configpath";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigStorageLocation {
@@ -56,11 +57,28 @@ pub fn current_storage_location() -> ConfigStorageLocation {
 
 #[must_use]
 pub fn active_config_dir() -> PathBuf {
-    if current_storage_location() == ConfigStorageLocation::Portable {
-        portable_dir().unwrap_or_else(appdata_dir)
-    } else {
-        appdata_dir()
+    if !cfg!(test)
+        && let Some(dir) = portable_dir()
+    {
+        return resolve_config_dir(&dir, &appdata_dir());
     }
+    appdata_dir()
+}
+
+pub(crate) fn resolve_config_dir(exe_dir: &Path, appdata: &Path) -> PathBuf {
+    let custom_marker = exe_dir.join(CUSTOM_CONFIG_PATH_MARKER);
+    if custom_marker.is_file()
+        && let Ok(raw) = fs::read_to_string(&custom_marker)
+    {
+        let trimmed = raw.trim().trim_start_matches('\u{feff}');
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    if exe_dir.join(PORTABLE_MARKER).is_file() {
+        return exe_dir.to_path_buf();
+    }
+    appdata.to_path_buf()
 }
 
 pub fn switch_storage_location(
@@ -111,6 +129,10 @@ fn switch_storage_between(
 
     if target == ConfigStorageLocation::AppData && marker.exists() {
         let _ = fs::remove_file(&marker);
+    }
+    let custom_marker = portable.join(CUSTOM_CONFIG_PATH_MARKER);
+    if custom_marker.exists() {
+        let _ = fs::remove_file(&custom_marker);
     }
 
     Ok(dst.to_path_buf())
@@ -185,6 +207,42 @@ mod tests {
         assert!(!portable.join(PORTABLE_MARKER).exists());
         assert!(appdata.join("settings.json").is_file());
         assert!(appdata.join("tiles.json").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn custom_config_path_marker_takes_precedence_over_portable_and_appdata() {
+        let root = temp_root("custom");
+        let appdata = root.join("appdata");
+        let portable = root.join("portable");
+        let custom = root.join("my-config");
+        fs::create_dir_all(&portable).unwrap();
+
+        assert_eq!(resolve_config_dir(&portable, &appdata), appdata);
+
+        fs::write(portable.join(PORTABLE_MARKER), b"portable\n").unwrap();
+        assert_eq!(resolve_config_dir(&portable, &appdata), portable);
+
+        fs::write(
+            portable.join(CUSTOM_CONFIG_PATH_MARKER),
+            format!("{}\n", custom.display()),
+        )
+        .unwrap();
+        assert_eq!(resolve_config_dir(&portable, &appdata), custom);
+
+        // Switching to AppData clears both portable and custom markers.
+        let settings = Settings::default();
+        let _ = switch_storage_between(
+            &appdata,
+            &portable,
+            ConfigStorageLocation::AppData,
+            &settings,
+        )
+        .expect("switch to appdata");
+        assert!(!portable.join(CUSTOM_CONFIG_PATH_MARKER).exists());
+        assert!(!portable.join(PORTABLE_MARKER).exists());
+        assert_eq!(resolve_config_dir(&portable, &appdata), appdata);
 
         let _ = fs::remove_dir_all(&root);
     }

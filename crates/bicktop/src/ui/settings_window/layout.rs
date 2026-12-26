@@ -182,6 +182,7 @@ pub enum SettingsControlId {
     HoverRevealSlider,
     ReduceMotionSwitch,
     LaunchOnStartupSwitch,
+    ContextMenuSwitch,
     StartWinKeySwitch,
     HotCornerSwitch,
     StartHotkey(StartHotkey),

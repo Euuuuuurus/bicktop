@@ -8,35 +8,45 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
 
-/// Canonical `[x0, y0, x1, y1]` sharp-square-corner strokes on a 32×32 grid
-/// (stroke width `2/32 = 6.25%` — sleek & crisp). All corners are strict 90°
-/// right angles (zero rounding) with exact diagonal symmetry `(x, y) <-> (y, x)`.
-const LOGO_RECTS: [[u32; 4]; 12] = [
-    // Q1 (top-left open corner ┌)
-    [0, 0, 14, 2],
-    [0, 0, 2, 14],
-    // Q2 (top-right open square with right-side notch y=[10..14))
-    [18, 0, 32, 2],
-    [18, 0, 20, 16],
-    [30, 0, 32, 10],
-    // Q4 (bottom-right closed square, bridging Q2 and Q3)
-    [18, 14, 32, 16],
-    [30, 14, 32, 32],
-    [14, 30, 32, 32],
-    [14, 18, 16, 32],
-    // Q3 (bottom-left open square with bottom-side notch x=[10..14))
-    [0, 18, 16, 20],
-    [0, 18, 2, 32],
-    [0, 30, 10, 32],
-];
+/// Parametric sharp-square-corner `[x0, y0, x1, y1]` rectangles on a `span × span`
+/// pixel grid. Every single horizontal and vertical bar has the exact same integer
+/// thickness `t` (~9% of `span`), preventing 1px/2px quantization mismatch across DPIs.
+fn logo_rects_px(span: u32) -> (u32, [[u32; 4]; 12]) {
+    let t = if span < 16 {
+        1
+    } else {
+        ((span * 9 + 50) / 100).max(2)
+    };
+    let center_gap = ((span * 6 + 50) / 100).max(if span >= 20 { 2 } else { 1 });
+    let c1 = (span / 2).saturating_sub(t);
+    let c2 = (c1 + t + center_gap).min(span.saturating_sub(t * 2));
+    let split_gap = ((span * 11 + 50) / 100).max(2);
+    let q1_end = c2.saturating_sub(split_gap).max(t + 1);
+    let notch_end = c1.saturating_sub(split_gap).max(t + 1);
+    let rects = [
+        // Q1 (top-left open corner ┌)
+        [0, 0, q1_end, t],
+        [0, 0, t, q1_end],
+        // Q2 (top-right open square with right-side notch)
+        [c2, 0, span, t],
+        [c2, 0, c2 + t, c1 + t],
+        [span - t, 0, span, notch_end],
+        // Q4 (bottom-right closed square, bridging Q2 and Q3)
+        [c2, c1, span, c1 + t],
+        [span - t, c1, span, span],
+        [c1, span - t, span, span],
+        [c1, c2, c1 + t, span],
+        // Q3 (bottom-left open square with bottom-side notch)
+        [0, c2, c1 + t, c2 + t],
+        [0, c2, t, span],
+        [0, span - t, notch_end, span],
+    ];
+    (t, rects)
+}
 
 const DARK_TASKBAR_STROKE: [u8; 4] = [0xFC, 0xF8, 0xF5, 0xFF]; // #F5F8FC BGRA
 const LIGHT_TASKBAR_STROKE: [u8; 4] = [0x20, 0x19, 0x14, 0xFF]; // #141920 BGRA
 const ACCENT_STROKE: [u8; 4] = [0xFF, 0x96, 0x25, 0xFF]; // #2596FF BGRA
-
-fn map_grid(v: u32, span: u32) -> u32 {
-    (v * span + 16) / 32
-}
 
 fn paint_logo_glyph(
     buf: &mut [u8],
@@ -46,11 +56,12 @@ fn paint_logo_glyph(
     span: u32,
     color_bgra: [u8; 4],
 ) {
-    for [gx0, gy0, gx1, gy1] in LOGO_RECTS {
-        let x0 = ox + map_grid(gx0, span);
-        let y0 = oy + map_grid(gy0, span);
-        let x1 = (ox + map_grid(gx1, span)).max(x0 + 1);
-        let y1 = (oy + map_grid(gy1, span)).max(y0 + 1);
+    let (_, rects) = logo_rects_px(span);
+    for [gx0, gy0, gx1, gy1] in rects {
+        let x0 = ox + gx0;
+        let y0 = oy + gy0;
+        let x1 = ox + gx1;
+        let y1 = oy + gy1;
         for y in y0..y1 {
             if y >= stride_px {
                 continue;
@@ -86,7 +97,7 @@ pub fn render_tray_rgba(size: u32, light_taskbar: bool) -> Vec<u8> {
 pub fn render_app_badge_bgra(size: u32) -> Vec<u8> {
     let size = size.max(1);
     let mut pixels = vec![0_u8; size as usize * size as usize * 4];
-    let pad = if size <= 16 { 0 } else { size / 16 };
+    let pad = if size < 24 { 0 } else { (size / 16).max(1) };
     let span = size.saturating_sub(pad * 2).max(1);
     paint_logo_glyph(&mut pixels, size, pad, pad, span, ACCENT_STROKE);
     pixels
@@ -237,7 +248,7 @@ pub fn run_cli_from_args() -> Option<Result<(), String>> {
 
 fn dump_logo_assets(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败：{e}"))?;
-    let ico = encode_ico(&[16, 24, 32, 48, 256]);
+    let ico = encode_ico(&[16, 20, 24, 28, 32, 36, 40, 48, 64, 256]);
     std::fs::write(dir.join("bicktop.ico"), ico).map_err(|e| format!("写入 ICO 失败：{e}"))?;
 
     let badge = render_app_badge_bgra(512);
@@ -285,13 +296,34 @@ mod tests {
 
     #[test]
     fn logo_is_diagonally_symmetric_with_sharp_square_corners_and_notches() {
-        let tray = render_tray_rgba(32, false);
-        let badge = render_app_badge_bgra(64);
-        for y in 0..32 {
-            for x in 0..32 {
-                assert_eq!(px(&tray, 32, x, y), px(&tray, 32, y, x));
+        for size in [16_u32, 20, 22, 24, 28, 32, 36, 40, 48, 64, 256] {
+            let (t, rects) = logo_rects_px(size);
+            for [x0, y0, x1, y1] in rects {
+                let w = x1 - x0;
+                let h = y1 - y0;
+                assert_eq!(
+                    w.min(h),
+                    t,
+                    "size={size}: bar [{x0},{y0},{x1},{y1}] thickness {} != {t}",
+                    w.min(h)
+                );
             }
+            let tray = render_tray_rgba(size, false);
+            for y in 0..size {
+                for x in 0..size {
+                    assert_eq!(px(&tray, size, x, y), px(&tray, size, y, x));
+                }
+            }
+            assert_eq!(px(&tray, size, size / 2, size / 2)[3], 0);
+            assert_eq!(px(&tray, size, 0, 0)[3], 255);
+            assert_eq!(px(&tray, size, size - 1, size - 1)[3], 255);
+            // Q2 right notch & Q3 bottom notch remain open.
+            let notch_y = rects[4][3];
+            assert_eq!(px(&tray, size, size - 1, notch_y)[3], 0);
+            assert_eq!(px(&tray, size, notch_y, size - 1)[3], 0);
         }
+
+        let badge = render_app_badge_bgra(64);
         for y in 0..64 {
             for x in 0..64 {
                 assert_eq!(px(&badge, 64, x, y), px(&badge, 64, y, x));
@@ -302,12 +334,6 @@ mod tests {
         assert_eq!(px(&badge, 64, 32, 32)[3], 0);
         assert_eq!(px(&badge, 64, 4, 4), ACCENT_STROKE);
         assert_eq!(px(&badge, 64, 59, 59), ACCENT_STROKE);
-        // Center cross gaps and right/bottom notches stay transparent on the tray icon.
-        assert_eq!(px(&tray, 32, 16, 16)[3], 0);
-        assert_eq!(px(&tray, 32, 31, 11)[3], 0); // Q2 right notch
-        assert_eq!(px(&tray, 32, 11, 31)[3], 0); // Q3 bottom notch
-        assert_eq!(px(&tray, 32, 31, 31)[3], 255); // Q4 closed outer corner
-        assert_eq!(px(&tray, 32, 0, 0)[3], 255); // Q1 sharp outer corner
     }
 
     #[test]

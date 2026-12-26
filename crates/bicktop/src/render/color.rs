@@ -155,7 +155,7 @@ pub(crate) fn visible_icon<'a>(
     display_dip: f32,
     scale: f32,
 ) -> Option<&'a IconPixels> {
-    icons?.lookup(target, kind, icon_pixel_bucket(display_dip, scale))
+    icons?.get_nearest(target, kind, icon_pixel_bucket(display_dip, scale))
 }
 
 pub(crate) fn accent_from_icon(

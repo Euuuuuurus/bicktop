@@ -67,6 +67,7 @@ pub const DEFAULT_START_WIDTH_DIP: f32 = 960.0;
 pub const DEFAULT_START_HEIGHT_DIP: f32 = 640.0;
 pub const DEFAULT_SHOW_TILE_LABELS: bool = true;
 pub const DEFAULT_HOT_CORNER_ENABLED: bool = false;
+pub const DEFAULT_CONTEXT_MENU_ENABLED: bool = false;
 
 /// Outer hardware shadow level for non-fullscreen Start mode.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -223,6 +224,8 @@ pub struct Settings {
     pub list_sort_descending: bool,
     pub run_mode: RunMode,
     pub launch_on_startup: bool,
+    #[serde(default)]
+    pub context_menu_enabled: bool,
     pub start_win_key_enabled: bool,
     pub start_hotkey: StartHotkey,
     pub start_fullscreen: bool,
@@ -279,6 +282,7 @@ impl Default for Settings {
             list_sort_descending: DEFAULT_LIST_SORT_DESCENDING,
             run_mode: RunMode::default(),
             launch_on_startup: false,
+            context_menu_enabled: DEFAULT_CONTEXT_MENU_ENABLED,
             start_win_key_enabled: true,
             start_hotkey: StartHotkey::default(),
             start_fullscreen: false,
@@ -699,6 +703,11 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> LoadOutcome {
         bool
     );
     field!(
+        "context_menu_enabled",
+        outcome.settings.context_menu_enabled,
+        bool
+    );
+    field!(
         "start_win_key_enabled",
         outcome.settings.start_win_key_enabled,
         bool
@@ -795,6 +804,7 @@ fn changed_setting_fields(before: &Settings, after: &Settings) -> Vec<&'static s
     changed!("list_sort_descending", list_sort_descending);
     changed!("run_mode", run_mode);
     changed!("launch_on_startup", launch_on_startup);
+    changed!("context_menu_enabled", context_menu_enabled);
     changed!("start_win_key_enabled", start_win_key_enabled);
     changed!("start_hotkey", start_hotkey);
     changed!("start_fullscreen", start_fullscreen);

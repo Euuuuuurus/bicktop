@@ -2,6 +2,7 @@
 
 mod app;
 mod config_dir;
+mod context_menu_registry;
 mod desktop;
 mod desktop_tiles;
 mod drop_target;
@@ -25,6 +26,16 @@ mod ui;
 mod window;
 
 fn main() {
+    if let Some(result) = run_context_menu_cli_from_args() {
+        match result {
+            Ok(()) => return,
+            Err(error) => {
+                eprintln!("Bicktop 右键菜单操作失败：{error}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if let Some(result) = logo::run_cli_from_args() {
         match result {
             Ok(()) => return,
@@ -107,4 +118,48 @@ fn main() {
         }
         std::process::exit(1);
     }
+}
+
+fn run_context_menu_cli_from_args() -> Option<Result<(), String>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--register-context-menu") {
+        return Some(context_menu_registry::sync_context_menu(true));
+    }
+    if args.iter().any(|arg| arg == "--unregister-context-menu") {
+        return Some(context_menu_registry::sync_context_menu(false));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--add-tile") {
+        let Some(raw_path) = args.get(index + 1) else {
+            return Some(Err("参数 --add-tile 缺少文件路径".to_owned()));
+        };
+        let path = std::path::PathBuf::from(raw_path);
+        return Some(add_tile_from_cli(&path));
+    }
+    None
+}
+
+fn add_tile_from_cli(path: &std::path::Path) -> Result<(), String> {
+    if std::fs::metadata(path).is_err() {
+        return Err(format!("目标路径不存在：{}", path.display()));
+    }
+    if singleton::forward_add_tile(path) {
+        return Ok(());
+    }
+    let store = bicktop_core::TileBoardStore::new(app::tiles_path());
+    let mut board = match store.load() {
+        Ok(outcome) => outcome.board,
+        Err(error) => return Err(format!("读取 tiles.json 失败：{error}")),
+    };
+    let candidate = bicktop_core::DesktopTileCandidate::new(
+        path.to_string_lossy().into_owned(),
+        desktop_tiles::classify_desktop_target(path),
+        None,
+    );
+    let report = bicktop_core::merge_desktop_tiles(&mut board, &[candidate]);
+    if report.added > 0 {
+        store
+            .save(&board)
+            .map_err(|error| format!("保存 tiles.json 失败：{error}"))?;
+    }
+    Ok(())
 }

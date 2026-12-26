@@ -23,6 +23,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bicktop-installer"
+version = "0.1.0"
+dependencies = [
+ "bicktop-core",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"

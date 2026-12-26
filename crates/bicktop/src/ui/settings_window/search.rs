@@ -31,6 +31,11 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::ModeAndSummon,
     },
     SettingsSearchItem {
+        title: "资源管理器右键菜单（添加至 Bicktop）",
+        keywords: "context menu explorer right click 右键菜单 添加至 bicktop 资源管理器",
+        page: SettingsPage::ModeAndSummon,
+    },
+    SettingsSearchItem {
         title: "Win 键触发与自定义快捷键",
         keywords: "win key hotkey shortcut 快捷键 呼出",
         page: SettingsPage::ModeAndSummon,

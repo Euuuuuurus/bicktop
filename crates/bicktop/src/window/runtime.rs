@@ -198,10 +198,7 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
     }
     app.refresh_metrics();
     crate::start_mode::begin_show();
-    app.open_start_search();
-    if app.settings.start_animation != bicktop_core::StartAnimation::None {
-        app.nav_panel_elapsed_ms = app.nav_panel_duration_ms;
-    }
+    app.windows_search_pending = false;
     app.motion_surface_clean = false;
     // Submit the initial transparent frame (t = 0) BEFORE ShowWindow so the
     // compositor never flashes the previous steady-state frame before the
@@ -288,6 +285,10 @@ pub(super) fn finish_start_exit_if_ready(hwnd: HWND, app: &mut App) {
         }
         crate::start_mode::finish_hide();
         let _ = app.close_nav_panel();
+        if app.windows_search_pending {
+            app.windows_search_pending = false;
+            crate::start_mode::launch_windows_start_search();
+        }
         update_diagnostic_title(hwnd, app);
     }
 }
@@ -331,6 +332,12 @@ pub(super) fn persist_start_popup_size(hwnd: HWND, app: &mut App) {
 pub(super) fn finalize_hosted_settings_change(hwnd: HWND, app: &mut App) {
     if let Err(error) =
         crate::startup_registry::sync_launch_on_startup(app.settings.launch_on_startup)
+    {
+        app.status_text = error;
+        app.status_is_error = true;
+    }
+    if let Err(error) =
+        crate::context_menu_registry::sync_context_menu(app.settings.context_menu_enabled)
     {
         app.status_text = error;
         app.status_is_error = true;
@@ -696,6 +703,55 @@ pub(super) fn consume_start_hide_request(hwnd: HWND, app: &mut App) {
             hide_start_popup(hwnd, app);
         }
     }
+}
+
+pub(super) fn consume_windows_search_request(hwnd: HWND, app: &mut App) {
+    if !app.windows_search_pending {
+        return;
+    }
+    if app.run_mode == bicktop_core::RunMode::Start {
+        if crate::start_mode::is_visible() {
+            if !crate::start_mode::is_exit_pending() {
+                hide_start_popup(hwnd, app);
+            }
+            if !app.animation_active() && !crate::start_mode::is_visible() {
+                app.windows_search_pending = false;
+                crate::start_mode::launch_windows_start_search();
+            }
+        } else {
+            app.windows_search_pending = false;
+            crate::start_mode::launch_windows_start_search();
+        }
+    } else {
+        app.windows_search_pending = false;
+        crate::start_mode::launch_windows_start_search();
+    }
+}
+
+pub(super) fn handle_copy_data(hwnd: HWND, app: &mut App, lparam: LPARAM) -> LRESULT {
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    if lparam.0 == 0 {
+        return LRESULT(0);
+    }
+    // SAFETY: WM_COPYDATA guarantees lparam points to a valid COPYDATASTRUCT for the call.
+    let cds = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
+    if cds.dwData != crate::singleton::COPYDATA_ADD_TILE || cds.lpData.is_null() || cds.cbData == 0
+    {
+        return LRESULT(0);
+    }
+    // SAFETY: `lpData` stays valid for `cbData` bytes during synchronous WM_COPYDATA.
+    let bytes = unsafe { std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize) };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return LRESULT(0);
+    };
+    let path = std::path::PathBuf::from(text);
+    let _ = app.import_dropped_paths(vec![path]);
+    app.status_text = "已添加磁贴".to_owned();
+    app.status_is_error = false;
+    schedule_pending_persist(hwnd, app);
+    sync_animation_timers(hwnd, app);
+    invalidate(hwnd);
+    LRESULT(1)
 }
 
 pub(super) fn invalidate(hwnd: HWND) {

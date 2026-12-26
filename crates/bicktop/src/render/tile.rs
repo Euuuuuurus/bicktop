@@ -375,11 +375,17 @@ impl<'a> Painter<'a> {
         }
         result.as_ref()?;
 
+        let icon_target = tile.custom_icon_path.as_deref().unwrap_or(&tile.target);
+        let icon_kind = if tile.custom_icon_path.is_some() {
+            TileSourceKind::File
+        } else {
+            tile.kind
+        };
         let icon_dip = transition.from_icon_dip
             + (transition.to_icon_dip - transition.from_icon_dip) * transition.progress;
         let icon_accent = (tile.custom_color.is_none() && tile.color_override.is_none())
             .then(|| {
-                visible_icon(visual.icons, &tile.target, tile.kind, icon_dip, self.scale)
+                visible_icon(visual.icons, icon_target, icon_kind, icon_dip, self.scale)
                     .map(|image| color(image.accent[0], image.accent[1], image.accent[2]))
             })
             .flatten();
@@ -402,8 +408,8 @@ impl<'a> Painter<'a> {
         self.draw_icon_or_fallback(
             visual.icons,
             IconDraw {
-                target: &tile.target,
-                kind: tile.kind,
+                target: icon_target,
+                kind: icon_kind,
                 title: &title,
                 bounds: icon,
                 accent,

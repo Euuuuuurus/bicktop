@@ -82,10 +82,15 @@ impl App {
             self.settings_open_requested = true;
             return true;
         }
+        if item == RailItem::Search {
+            self.request_windows_search();
+            return true;
+        }
         let panel = match item {
-            RailItem::Search => NavPanel::Search,
             RailItem::Power => NavPanel::Power,
-            RailItem::Settings | RailItem::Tiles | RailItem::List => return true,
+            RailItem::Search | RailItem::Settings | RailItem::Tiles | RailItem::List => {
+                return true;
+            }
         };
         if self.nav_panel == panel {
             let _ = self.close_nav_panel();
@@ -93,6 +98,13 @@ impl App {
             self.open_nav_panel(panel);
         }
         true
+    }
+
+    pub fn request_windows_search(&mut self) {
+        self.close_context_menu();
+        self.close_list_popups();
+        let _ = self.close_nav_panel();
+        self.windows_search_pending = true;
     }
 
     pub(super) fn open_nav_panel(&mut self, panel: NavPanel) {
@@ -200,18 +212,12 @@ impl App {
         false
     }
 
-    /// Opens search from a printable WM_CHAR received while the desktop shell
-    /// owns keyboard focus, seeding the query with that first UTF-16 unit.
+    /// Redirects typing on the tile canvas to the native Windows Start search.
     pub fn begin_search_with_utf16(&mut self, unit: u16) -> bool {
         if (0x0000..=0x001f).contains(&unit) || unit == 0x007f {
             return false;
         }
-        if self.nav_panel != NavPanel::Search {
-            self.search_input.clear();
-            self.open_nav_panel(NavPanel::Search);
-        }
-        let _ = self.search_input_utf16(unit);
-        self.keyboard_focus_visible = true;
+        self.request_windows_search();
         true
     }
 
@@ -295,9 +301,7 @@ impl App {
     }
 
     pub fn open_start_search(&mut self) {
-        self.open_nav_panel(NavPanel::Search);
-        self.shell_focus_target = ShellFocusTarget::SearchInput;
-        self.keyboard_focus_visible = true;
+        self.request_windows_search();
     }
 
     pub(super) fn execute_power_row(&mut self, row_index: usize) -> bool {
