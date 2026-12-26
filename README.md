@@ -1,25 +1,48 @@
-# Bicktop V3
+<p align="center">
+  <img src="crates/bicktop/assets/bicktop-logo.png" width="96" height="96" alt="Bicktop Logo" />
+</p>
 
-Bicktop 是使用 Rust 与微软官方 `windows` crate 编写的原生 Windows 磁贴应用。V3 移除了终端、伪终端、分屏、标签和工作区代码，只保留两种磁贴运行模式。
+<h1 align="center">Bicktop</h1>
 
-## 两种模式
+<p align="center">
+  原生 Rust + Windows API（Direct2D / DXGI / Windows.UI.Composition）编写的 Win10/11 风格磁贴开始菜单与桌面应用。
+</p>
 
-- `desktop`（默认）：挂载到 Explorer 桌面宿主，使用 48 DIP 左侧栏、磁贴/列表画布和单层文件夹磁贴。单击选中、双击或 Enter 打开，背景固定为不透明自定义背景。
-- `start`：预创建隐藏的置顶窗口，可由单按 Win 或备用热键呼出。磁贴、列表项和搜索结果单击即打开并自动收起；支持全屏或至少 640×480 DIP 的可拖拽部分屏窗口。背景为自定义、亚克力或液态玻璃。
+<p align="center">
+  无第三方运行时依赖 · 单可执行文件即开即用 · 透明直角 Logo 与系统托盘 · 实时亚克力与液态玻璃
+</p>
 
-设置窗口固定为五页：常规、外观与背景、磁贴、列表视图、关于。桌面模式不暴露透明参数；开始模式按材质只显示适用的圆角、透明度、模糊、色调和折射选项。
+---
 
-## 背景与合成
+## 核心特性
 
-- 桌面自定义背景：纯色 `#14181F`、自选图片或同步桌面壁纸，压暗度 0%–80%，默认 35%。
-- 亚克力：圆角 0–32 DIP、透明度 10%–90%、亚克力底色和 0–64 DIP 模糊；全屏时圆角为 0。
-- 液态玻璃：固定 16 DIP 圆角、色调浓度 0%–60%、色调颜色和 0.5×–1.5× 折射强度；初始模糊约 8 DIP。正式路径是 1:1 物理像素 D3D11 全屏三角形像素着色器，CPU 实现仅作可诊断回退。
+### 两种运行模式
+- **开始菜单模式（`start`，无配置文件时默认）**：预创建隐藏的置顶弹出窗口，默认启用 **实时亚克力毛玻璃**、圆角窗口（`960×640 DIP`）、边缘阴影与 **Win 键呼出**；支持自定义全局热键、左下角热角与系统托盘单击呼出，磁贴/列表/搜索结果单击即打开并自动收起。
+- **替换桌面模式（`desktop`）**：挂载到 Explorer 桌面宿主，常驻桌面；单击选中、双击或 `Enter` 打开，背景固定为不透明自定义背景（纯色 / 图片 / 同步桌面壁纸）。
 
-开始窗口采用 `WS_EX_NOREDIRECTIONBITMAP`、关闭系统默认圆角，并经 DirectComposition 预乘透明交换链呈现。完整 UI 在最终帧统一应用窗口级圆角蒙版，因此 48 DIP 侧栏不会在左上或左下重新填回透明角像素。
+### 背景材质与流畅动画
+- **亚克力（默认）**：基于 Windows Composition 实时模糊下方界面，支持 `0–100%` 透明度、`0–64 DIP` 模糊强度、`0–32 DIP` 面板圆角与窗口边缘阴影。
+- **液态玻璃**：基于物理 SDF 凸面透镜位移图与实时合成，呈现边缘折射与高光层次；支持色调浓度、色调颜色与折射强度调节。
+- **自定义背景**：纯色 `#14181F`、自选图片或系统桌面壁纸。
+- **GPU 驱动开合动效**：支持滑入 / 淡入 / 缩放 / 弹性四种曲线；开合动画通过 Composition 根容器驱动，并配合高精度定时器、圆角快路径与 Direct2D 资源缓存减少卡顿。
+
+### 自由网格与 Win10 磁贴交互
+- **网格对齐 · 自由放置**：磁贴对齐 `48 DIP` 网格单元，可自由拖动到分组内任意空位并保留留空，不再强制挤回左上角；拖到单个磁贴边缘自动对调，支持 15 步 `Ctrl+Z` / `Ctrl+Y` 撤销重做，以及右键一键「整理磁贴（紧凑排列）」。
+- **Alt + 拖拽自定义大小**：按住 `Alt` 拖动（或拖右下角）可自由调整磁贴尺寸，并实时显示半透明虚影框、网格参考线与 `列 × 行` 尺寸角标；右键菜单保留小 / 中 / 宽 / 大常用规格与操作提示。
+- **磁贴文件夹**：将磁贴拖到另一磁贴中心 50% 区域合并为 Win10 风格磁贴文件夹，显示内部图标网格，点击同列向下展开抽屉。
+- **原生中文 IME 搜索与表达式计算**：搜索栏随开始菜单材质同步，内嵌中文输入法候选与组合串渲染（无左上角系统弹窗），并支持直接输入四则运算表达式（`Enter` 复制结果）。
+- **导入与同步**：右键「导入模式（防自动收起）」支持连续拖入文件；文件选择器支持批量多选；设置内提供 **「从当前用户开始菜单同步」**，递归收集 `%APPDATA%\Microsoft\Windows\Start Menu` 中的 `.lnk` / `.url` 快捷方式并去重。
+
+### 设置窗口与便携存储
+- **6 页设置窗口**：模式与呼出、背景与材质、磁贴与布局、动效与反馈、列表与数据、关于；内置跨页搜索、滑块内联数值编辑与双击/右键重置。
+- **配置文件位置可切换**：支持 **AppData** 与 **程序当前目录便携模式** 一键切换并自动迁移 `settings.json`、`tiles.json`、`icons/` 与 `backgrounds/`。
+- **系统托盘与直角图标**：启动自动挂载透明直角系统托盘图标（随深/浅色任务栏自动切换颜色，Explorer 重启后自动恢复），左键呼出菜单或打开设置，右键提供模式切换、设置、打开配置目录与退出；多尺寸透明 `.ico` 已内嵌至 `bicktop.exe`。
+
+---
 
 ## 环境与构建
 
-要求 Windows 10/11 x86_64 和支持 edition 2024 的 Rust 工具链。发布运行时不依赖额外原生 DLL。
+要求 Windows 10/11 x86_64 以及支持 Rust edition 2024 的工具链（内嵌图标资源需要 Windows SDK 的 `rc.exe`，缺失时自动跳过并保持正常构建）。
 
 ```powershell
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
@@ -34,26 +57,19 @@ cargo build --workspace --release
 ```powershell
 cargo run -p bicktop -- --windowed
 cargo run -p bicktop -- --windowed --mode start
+cargo run -p bicktop -- --windowed --mode desktop
 ```
 
-## 完整门禁
+常用维护脚本：
 
 ```powershell
-pwsh -NoProfile -File .\scripts\check-V3.ps1
-```
+# 重新生成直角透明 Logo 与多尺寸 ICO（crates/bicktop/assets）
+cargo run -p bicktop -- --dump-logo crates/bicktop/assets
 
-门禁固定 `BICKTOP_POWER_DRYRUN=1` 与 `BICKTOP_OPEN_DRYRUN=1`，使用临时 `LOCALAPPDATA` 和隔离注册表键。它依次执行静态清理检查、800 行红线、fmt、clippy、全量测试、release 构建、真实进程桌面/开始模式交互、动画连续帧、尺寸持久化、12 张 PNG 证据、打包与产物校验。日志在 `artifacts/v3/logs/`。
-
-液态玻璃着色器可由 Windows SDK `fxc.exe` 重建：
-
-```powershell
-pwsh -File .\scripts\build-liquid-glass-shader.ps1
-```
-
-## 打包
-
-```powershell
+# 打包发布目录与 ZIP
 pwsh -File .\scripts\package-release.ps1
 ```
 
-`dist/bicktop-<version>-win-x64/` 与同名 ZIP 只包含可执行文件、README、架构说明、第三方声明、校验和；不包含任何已移除的终端运行时。打包脚本会在发布目录中运行一次离屏 PNG 自检。
+## 许可
+
+请参阅 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

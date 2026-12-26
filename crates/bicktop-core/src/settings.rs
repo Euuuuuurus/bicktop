@@ -262,7 +262,7 @@ impl Default for Settings {
             noise: DEFAULT_NOISE,
             auto_contrast: DEFAULT_AUTO_CONTRAST,
             background_source: BackgroundSource::Solid,
-            background_effect: BackgroundEffect::Custom,
+            background_effect: BackgroundEffect::Acrylic,
             background_image_path: String::new(),
             background_fit: BackgroundFit::Fill,
             background_solid_color: parse_hex_color(DEFAULT_BACKGROUND_SOLID_COLOR)
@@ -279,9 +279,9 @@ impl Default for Settings {
             list_sort_descending: DEFAULT_LIST_SORT_DESCENDING,
             run_mode: RunMode::default(),
             launch_on_startup: false,
-            start_win_key_enabled: false,
+            start_win_key_enabled: true,
             start_hotkey: StartHotkey::default(),
-            start_fullscreen: true,
+            start_fullscreen: false,
             start_width_dip: DEFAULT_START_WIDTH_DIP,
             start_height_dip: DEFAULT_START_HEIGHT_DIP,
             start_anchor: StartAnchor::default(),
@@ -813,8 +813,10 @@ mod tests {
     fn v3_defaults_use_only_two_modes_and_new_background_parameters() {
         let settings = Settings::default();
         assert_eq!(settings.schema_version, 4);
-        assert_eq!(settings.run_mode, RunMode::Desktop);
-        assert_eq!(settings.background_effect, BackgroundEffect::Custom);
+        assert_eq!(settings.run_mode, RunMode::Start);
+        assert_eq!(settings.background_effect, BackgroundEffect::Acrylic);
+        assert!(!settings.start_fullscreen);
+        assert!(settings.start_win_key_enabled);
         assert_eq!(settings.background_source, BackgroundSource::Solid);
         assert_eq!(settings.background_solid_color.hex(), "#14181F");
         assert_eq!(settings.panel_radius_dip, 12.0);

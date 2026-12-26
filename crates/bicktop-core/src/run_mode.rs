@@ -3,9 +3,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RunMode {
-    #[default]
     #[serde(alias = "desktop-terminal")]
     Desktop,
+    #[default]
     Start,
 }
 
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn p4_7_run_modes_parse_and_start_size_has_required_minimum() {
-        assert_eq!(RunMode::default(), RunMode::Desktop);
+        assert_eq!(RunMode::default(), RunMode::Start);
         assert_eq!(RunMode::parse("desktop-terminal"), Some(RunMode::Desktop));
         for mode in RunMode::ALL {
             assert_eq!(RunMode::parse(mode.slug()), Some(mode));

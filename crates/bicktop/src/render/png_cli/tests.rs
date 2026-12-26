@@ -395,6 +395,11 @@ fn navigation_panels_render_over_the_tile_canvas_without_replacing_rail() {
     let baseline = Frame::render_model(&baseline_model).expect("closed navigation frame");
 
     let mut open_model = sample_model(PngScenario::SearchOpen, 1.0, 1280, 720);
+    {
+        let s = open_model.settings.to_mut();
+        s.run_mode = bicktop_core::RunMode::Desktop;
+        s.background_effect = bicktop_core::BackgroundEffect::Custom;
+    }
     open_model.hovered_rail_item = Some(RailItem::Search);
     let content = open_model
         .geometry
