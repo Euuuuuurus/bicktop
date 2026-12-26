@@ -21,9 +21,29 @@ impl<'a> Painter<'a> {
             corner_radius_dip,
             tile_color_mode,
             tile_opacity,
+            global_icon_scale,
             show_tile_labels,
             ..
         } = visual;
+        let effective_icon_scale = (global_icon_scale * tile.icon_scale_factor()).clamp(0.30, 3.0);
+        let (icon_ox_frac, icon_oy_frac) = tile.icon_offset_frac();
+        let tile_w = (bounds.right - bounds.left).max(1.0);
+        let tile_h = (bounds.bottom - bounds.top).max(1.0);
+        let icon_rect_for = |base_dip: f32| {
+            let scaled_dip = base_dip * effective_icon_scale;
+            let side = self.px(scaled_dip).max(4.0);
+            let cx = (bounds.left + bounds.right) * 0.5 + icon_ox_frac * tile_w;
+            let cy = (bounds.top + bounds.bottom) * 0.5 + icon_oy_frac * tile_h;
+            (
+                rect(
+                    cx - side * 0.5,
+                    cy - side * 0.5,
+                    cx + side * 0.5,
+                    cy + side * 0.5,
+                ),
+                scaled_dip,
+            )
+        };
         let icon_target = tile.custom_icon_path.as_deref().unwrap_or(&tile.target);
         let icon_kind = if tile.custom_icon_path.is_some() {
             TileSourceKind::File
@@ -179,14 +199,12 @@ impl<'a> Painter<'a> {
                 if !draw_icon {
                     return Ok(());
                 }
-                let side = self.px(SMALL_ICON_DIP);
-                let icon = rect(
-                    (bounds.left + bounds.right - side) * 0.5,
-                    (bounds.top + bounds.bottom - side) * 0.5,
-                    (bounds.left + bounds.right + side) * 0.5,
-                    (bounds.top + bounds.bottom + side) * 0.5,
-                );
-                self.draw_icon_or_fallback(
+                let (icon, scaled_dip) = icon_rect_for(SMALL_ICON_DIP);
+                unsafe {
+                    self.target
+                        .PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                }
+                let res = self.draw_icon_or_fallback(
                     icons,
                     IconDraw {
                         target: icon_target,
@@ -194,9 +212,13 @@ impl<'a> Painter<'a> {
                         title: &title,
                         bounds: icon,
                         accent,
-                        display_dip: SMALL_ICON_DIP,
+                        display_dip: scaled_dip,
                     },
-                )
+                );
+                unsafe {
+                    self.target.PopAxisAlignedClip();
+                }
+                res
             }
             TileSize::Medium | TileSize::Wide => {
                 let display_dip = if tile.size == TileSize::Wide {
@@ -204,15 +226,13 @@ impl<'a> Painter<'a> {
                 } else {
                     MEDIUM_ICON_DIP
                 };
-                let side = self.px(display_dip);
-                let icon = rect(
-                    (bounds.left + bounds.right - side) * 0.5,
-                    (bounds.top + bounds.bottom - side) * 0.5,
-                    (bounds.left + bounds.right + side) * 0.5,
-                    (bounds.top + bounds.bottom + side) * 0.5,
-                );
+                let (icon, scaled_dip) = icon_rect_for(display_dip);
                 if draw_icon {
-                    self.draw_icon_or_fallback(
+                    unsafe {
+                        self.target
+                            .PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    }
+                    let res = self.draw_icon_or_fallback(
                         icons,
                         IconDraw {
                             target: icon_target,
@@ -220,9 +240,13 @@ impl<'a> Painter<'a> {
                             title: &title,
                             bounds: icon,
                             accent,
-                            display_dip,
+                            display_dip: scaled_dip,
                         },
-                    )?;
+                    );
+                    unsafe {
+                        self.target.PopAxisAlignedClip();
+                    }
+                    res?;
                 }
                 if show_tile_labels {
                     let inset = self.px(bicktop_core::tile_style::TILE_NAME_INSET_DIP);
@@ -255,15 +279,13 @@ impl<'a> Painter<'a> {
                     }
                     _ => MEDIUM_ICON_DIP,
                 };
-                let side = self.px(display_dip);
-                let icon = rect(
-                    (bounds.left + bounds.right - side) * 0.5,
-                    (bounds.top + bounds.bottom - side) * 0.5,
-                    (bounds.left + bounds.right + side) * 0.5,
-                    (bounds.top + bounds.bottom + side) * 0.5,
-                );
+                let (icon, scaled_dip) = icon_rect_for(display_dip);
                 if draw_icon {
-                    self.draw_icon_or_fallback(
+                    unsafe {
+                        self.target
+                            .PushAxisAlignedClip(&bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    }
+                    let res = self.draw_icon_or_fallback(
                         icons,
                         IconDraw {
                             target: icon_target,
@@ -271,9 +293,13 @@ impl<'a> Painter<'a> {
                             title: &title,
                             bounds: icon,
                             accent,
-                            display_dip,
+                            display_dip: scaled_dip,
                         },
-                    )?;
+                    );
+                    unsafe {
+                        self.target.PopAxisAlignedClip();
+                    }
+                    res?;
                 }
                 if show_tile_labels {
                     let inset = self.px(bicktop_core::tile_style::TILE_NAME_INSET_DIP);

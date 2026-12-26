@@ -75,6 +75,9 @@ fn test_app_with_paths(board: TileBoard, settings_path: PathBuf, tiles_path: Pat
         active_tile_drag: None,
         active_tile_resize: None,
         active_group_drag: None,
+        pending_group_drag: None,
+        active_marquee: None,
+        pending_marquee: None,
         tile_drag_settle: None,
         size_transition: None,
         folder_list_scroll: HashMap::new(),
@@ -198,6 +201,8 @@ fn test_app_with_paths(board: TileBoard, settings_path: PathBuf, tiles_path: Pat
         settings_open_requested: false,
         start_hide_requested: false,
         windows_search_pending: false,
+        tile_color_session: None,
+        tile_icon_session: None,
         ime_composition: String::new(),
         import_mode: false,
         expanded_tile_folder: None,
@@ -473,18 +478,19 @@ fn group_drag_reorders_both_boards_and_cancel_does_not_commit() {
         .position(|group| group.group_id == "work")
         .expect("work group");
     let source = layout.groups[source_index].header_rect;
-    let target = layout
+    let target_band = layout
         .groups
         .iter()
         .find(|group| group.group_id == "play")
-        .expect("play group")
-        .header_rect;
+        .expect("play group");
+    let target = target_band.header_rect;
     app.pointer_x = (grid.grid_left + (source.x + source.width - 10.0) * grid.scale).round() as i32;
     app.pointer_y = (grid.grid_top + (source.y + source.height * 0.5) * grid.scale).round() as i32;
     assert!(app.begin_group_drag(source_index));
 
     let target_x = (grid.grid_left + (target.x + target.width * 0.5) * grid.scale).round() as i32;
-    let target_y = (grid.grid_top + (target.y + target.height * 0.8) * grid.scale).round() as i32;
+    let target_y =
+        (grid.grid_top + (target_band.content_bottom - 10.0) * grid.scale).round() as i32;
     assert!(app.update_active_group_drag_pointer(target_x, target_y));
     let drag_target = app
         .active_group_drag
@@ -685,3 +691,4 @@ fn scroll_bounds_and_five_rail_items_stay_disjoint() {
 }
 
 mod part2;
+mod selection_tests;

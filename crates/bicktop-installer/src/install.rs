@@ -8,7 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bicktop_core::{BackgroundEffect, RunMode, Settings, SettingsStore};
+use bicktop_core::{Settings, SettingsStore};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -30,6 +30,8 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const CONTEXT_MENU_LABEL: &str = "添加至 Bicktop";
 const EMBEDDED_BICKTOP_EXE: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/embedded_bicktop.bin"));
+const EMBEDDED_TAP_DLL: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/embedded_bicktop_tap.bin"));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigMode {
@@ -43,8 +45,6 @@ pub struct InstallOptions {
     pub install_dir: PathBuf,
     pub config_mode: ConfigMode,
     pub custom_config_dir: PathBuf,
-    pub run_mode: RunMode,
-    pub background_effect: BackgroundEffect,
     pub context_menu_enabled: bool,
     pub launch_on_startup: bool,
     pub create_start_shortcut: bool,
@@ -101,6 +101,7 @@ pub fn perform_install(options: &InstallOptions) -> Result<PathBuf, String> {
         .map_err(|error| format!("无法创建安装目录 {}：{error}", install_dir.display()))?;
     let exe_path = install_dir.join("bicktop.exe");
     write_bicktop_binary(&exe_path)?;
+    let _ = write_tap_dll(&install_dir.join("bicktop_tap.dll"));
 
     let uninstaller_path = install_dir.join("bicktop-uninstall.exe");
     if let Ok(self_exe) = env::current_exe()
@@ -134,17 +135,15 @@ pub fn perform_install(options: &InstallOptions) -> Result<PathBuf, String> {
     fs::create_dir_all(&config_dir)
         .map_err(|error| format!("无法创建配置文件目录 {}：{error}", config_dir.display()))?;
     let settings_path = config_dir.join("settings.json");
+    let is_fresh_config = !settings_path.exists();
     let store = SettingsStore::new(settings_path);
     let mut settings = store
         .load()
         .map(|outcome| outcome.settings)
         .unwrap_or_else(|_| Settings::default());
-    settings.run_mode = options.run_mode;
-    settings.background_effect = if options.run_mode == RunMode::Desktop {
-        BackgroundEffect::Custom
-    } else {
-        options.background_effect
-    };
+    if is_fresh_config {
+        settings.onboarding_completed = false;
+    }
     settings.launch_on_startup = options.launch_on_startup;
     settings.context_menu_enabled = options.context_menu_enabled;
     settings.sanitize();
@@ -196,6 +195,7 @@ pub fn perform_uninstall(delete_config: bool) -> Result<(), String> {
     let dummy_exe = Path::new("bicktop.exe");
     let _ = sync_context_menu(false, dummy_exe);
     let _ = sync_startup_run(false, dummy_exe);
+    restore_system_taskbar_appearance();
 
     if let Some(shortcut) = start_menu_shortcut_path() {
         let _ = fs::remove_file(shortcut);
@@ -205,6 +205,7 @@ pub fn perform_uninstall(delete_config: bool) -> Result<(), String> {
 
     if let Some(dir) = install_dir {
         let _ = fs::remove_file(dir.join("bicktop.exe"));
+        let _ = fs::remove_file(dir.join("bicktop_tap.dll"));
         let _ = fs::remove_file(dir.join(PORTABLE_MARKER));
         let _ = fs::remove_file(dir.join(CUSTOM_CONFIG_PATH_MARKER));
         if delete_config && config_dir != dir {
@@ -269,11 +270,156 @@ fn write_bicktop_binary(dest: &Path) -> Result<(), String> {
     Err("安装包内未嵌入 bicktop.exe，且同目录未找到 bicktop.exe".to_owned())
 }
 
+fn write_tap_dll(dest: &Path) -> Result<(), String> {
+    if !EMBEDDED_TAP_DLL.is_empty() {
+        return fs::write(dest, EMBEDDED_TAP_DLL)
+            .map_err(|error| format!("写入 bicktop_tap.dll 失败：{error}"));
+    }
+    let sibling = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("bicktop_tap.dll")));
+    if let Some(src) = sibling
+        && src.is_file()
+    {
+        fs::copy(&src, dest).map_err(|error| format!("复制 bicktop_tap.dll 失败：{error}"))?;
+    }
+    Ok(())
+}
+
 fn stop_running_bicktop() {
+    // Try graceful shutdown first so Bicktop's WM_DESTROY can remove the overlay
+    // and restore the native taskbar appearance cleanly.
+    let _ = Command::new("taskkill.exe")
+        .args(["/IM", "bicktop.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+    std::thread::sleep(std::time::Duration::from_millis(400));
     let _ = Command::new("taskkill.exe")
         .args(["/IM", "bicktop.exe", "/F"])
         .creation_flags(CREATE_NO_WINDOW)
         .status();
+}
+
+fn restore_system_taskbar_appearance() {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, HWND_MESSAGE, SMTO_ABORTIFHUNG,
+        SendMessageTimeoutW, WM_COPYDATA,
+    };
+    use windows::core::{BOOL, s};
+
+    // Tell any resident bicktop_tap.dll inside explorer.exe to restore the native Start icon.
+    if let Ok(tap) = unsafe {
+        FindWindowExW(
+            Some(HWND_MESSAGE),
+            None,
+            w!("Bicktop.TaskbarTapCtrl.v3"),
+            PCWSTR::null(),
+        )
+    } && !tap.0.is_null()
+    {
+        let cds = COPYDATASTRUCT {
+            dwData: 2, // CMD_RESTORE
+            cbData: 0,
+            lpData: std::ptr::null_mut(),
+        };
+        let mut ignored = 0_usize;
+        unsafe {
+            let _ = SendMessageTimeoutW(
+                tap,
+                WM_COPYDATA,
+                WPARAM(0),
+                LPARAM((&cds as *const COPYDATASTRUCT) as isize),
+                SMTO_ABORTIFHUNG,
+                500,
+                Some(&mut ignored),
+            );
+        }
+    }
+
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: i32,
+        accent_flags: i32,
+        gradient_color: u32,
+        animation_id: i32,
+    }
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: i32,
+        pv_data: *mut c_void,
+        cb_data: usize,
+    }
+    type SetWindowCompositionAttributeFn =
+        unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> BOOL;
+
+    let Ok(user32) = (unsafe { GetModuleHandleW(w!("user32.dll")) }) else {
+        return;
+    };
+    let Some(proc_addr) = (unsafe { GetProcAddress(user32, s!("SetWindowCompositionAttribute")) })
+    else {
+        return;
+    };
+    // SAFETY: Matches Windows' documented SetWindowCompositionAttribute signature.
+    let set_attr: SetWindowCompositionAttributeFn = unsafe { std::mem::transmute(proc_addr) };
+    let mut policy = AccentPolicy {
+        accent_state: 0, // ACCENT_DISABLED
+        accent_flags: 0,
+        gradient_color: 0,
+        animation_id: 0,
+    };
+    let mut data = WindowCompositionAttribData {
+        attrib: 19, // WCA_ACCENT_POLICY
+        pv_data: (&mut policy as *mut AccentPolicy).cast(),
+        cb_data: std::mem::size_of::<AccentPolicy>(),
+    };
+    if let Ok(tray) = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }
+        && !tray.0.is_null()
+    {
+        unsafe {
+            let _ = set_attr(tray, &mut data);
+            // Also restore the native Start child button in case Bicktop was force-killed.
+            use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, SW_SHOW, ShowWindow};
+            unsafe extern "system" fn show_start(hwnd: HWND, _lparam: LPARAM) -> BOOL {
+                let mut buf = [0_u16; 64];
+                let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+                if len > 0
+                    && String::from_utf16_lossy(&buf[..len as usize]).eq_ignore_ascii_case("Start")
+                {
+                    unsafe {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                    }
+                }
+                BOOL(1)
+            }
+            let _ = EnumChildWindows(Some(tray), Some(show_start), LPARAM(0));
+        }
+    }
+    let ctx = (
+        set_attr as usize,
+        (&mut data as *mut WindowCompositionAttribData) as isize,
+    );
+    unsafe extern "system" fn restore_secondary(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let mut buf = [0_u16; 64];
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+        if len > 0 && String::from_utf16_lossy(&buf[..len as usize]) == "Shell_SecondaryTrayWnd" {
+            let &(fn_addr, data_addr) = unsafe { &*(lparam.0 as *const (usize, isize)) };
+            let set_attr: SetWindowCompositionAttributeFn = unsafe { std::mem::transmute(fn_addr) };
+            unsafe {
+                let _ = set_attr(hwnd, data_addr as *mut WindowCompositionAttribData);
+            }
+        }
+        BOOL(1)
+    }
+    unsafe {
+        let _ = EnumWindows(
+            Some(restore_secondary),
+            LPARAM((&ctx as *const (usize, isize)) as isize),
+        );
+    }
 }
 
 fn sync_context_menu(enabled: bool, exe: &Path) -> Result<(), String> {

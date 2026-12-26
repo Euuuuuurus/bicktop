@@ -17,6 +17,13 @@ use crate::tiles::natural_name_cmp;
 
 pub const CURRENT_BOARD_SCHEMA_VERSION: u32 = 2;
 pub const MAX_GRID_ROW: u16 = 256;
+pub const TILE_ICON_SCALE_PCT_MIN: u16 = 40;
+pub const TILE_ICON_SCALE_PCT_MAX: u16 = 220;
+pub const TILE_ICON_OFFSET_PCT_LIMIT: i8 = 50;
+
+const fn is_zero_i8(value: &i8) -> bool {
+    *value == 0
+}
 pub const DESKTOP_GROUP_ID: &str = "desktop";
 /// Legacy names retained for callers that still describe tile columns.
 pub const GRID_MIN_COLUMNS: u16 = 6;
@@ -264,6 +271,12 @@ pub struct Tile {
     pub color_override: Option<u8>,
     pub custom_color: Option<RgbColor>,
     pub custom_icon_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_scale_pct: Option<u16>,
+    #[serde(default, skip_serializing_if = "is_zero_i8")]
+    pub icon_offset_x_pct: i8,
+    #[serde(default, skip_serializing_if = "is_zero_i8")]
+    pub icon_offset_y_pct: i8,
     pub live_enabled: bool,
     pub last_opened_unix_ms: Option<u64>,
     pub start_pin_id: Option<String>,
@@ -288,6 +301,9 @@ impl Default for Tile {
             color_override: None,
             custom_color: None,
             custom_icon_path: None,
+            icon_scale_pct: None,
+            icon_offset_x_pct: 0,
+            icon_offset_y_pct: 0,
             live_enabled: true,
             last_opened_unix_ms: None,
             start_pin_id: None,
@@ -300,6 +316,38 @@ impl Default for Tile {
 }
 
 impl Tile {
+    #[must_use]
+    pub fn icon_scale_factor(&self) -> f32 {
+        self.icon_scale_pct.map_or(1.0, |pct| {
+            f32::from(pct.clamp(TILE_ICON_SCALE_PCT_MIN, TILE_ICON_SCALE_PCT_MAX)) / 100.0
+        })
+    }
+
+    #[must_use]
+    pub fn icon_offset_frac(&self) -> (f32, f32) {
+        (
+            f32::from(
+                self.icon_offset_x_pct
+                    .clamp(-TILE_ICON_OFFSET_PCT_LIMIT, TILE_ICON_OFFSET_PCT_LIMIT),
+            ) / 100.0,
+            f32::from(
+                self.icon_offset_y_pct
+                    .clamp(-TILE_ICON_OFFSET_PCT_LIMIT, TILE_ICON_OFFSET_PCT_LIMIT),
+            ) / 100.0,
+        )
+    }
+
+    #[must_use]
+    pub fn has_custom_appearance(&self) -> bool {
+        self.color_override.is_some()
+            || self.custom_color.is_some()
+            || self.custom_icon_path.is_some()
+            || self.title_override.is_some()
+            || self.icon_scale_pct.is_some_and(|pct| pct != 100)
+            || self.icon_offset_x_pct != 0
+            || self.icon_offset_y_pct != 0
+    }
+
     #[must_use]
     pub fn new(
         kind: TileSourceKind,
@@ -318,6 +366,9 @@ impl Tile {
             color_override: None,
             custom_color: None,
             custom_icon_path: None,
+            icon_scale_pct: None,
+            icon_offset_x_pct: 0,
+            icon_offset_y_pct: 0,
             live_enabled: true,
             last_opened_unix_ms: None,
             start_pin_id: None,
@@ -512,6 +563,16 @@ impl TileBoard {
                 .map(|path| path.replace('\0', ""))
                 .map(|path| path.trim().to_owned())
                 .filter(|path| !path.is_empty());
+            tile.icon_scale_pct = tile
+                .icon_scale_pct
+                .map(|pct| pct.clamp(TILE_ICON_SCALE_PCT_MIN, TILE_ICON_SCALE_PCT_MAX))
+                .filter(|&pct| pct != 100);
+            tile.icon_offset_x_pct = tile
+                .icon_offset_x_pct
+                .clamp(-TILE_ICON_OFFSET_PCT_LIMIT, TILE_ICON_OFFSET_PCT_LIMIT);
+            tile.icon_offset_y_pct = tile
+                .icon_offset_y_pct
+                .clamp(-TILE_ICON_OFFSET_PCT_LIMIT, TILE_ICON_OFFSET_PCT_LIMIT);
             if tile.kind == TileSourceKind::TileFolder {
                 let mut child_targets = HashSet::new();
                 tile.folder_children.retain_mut(|child| {

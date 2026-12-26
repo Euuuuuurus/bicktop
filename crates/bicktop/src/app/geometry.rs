@@ -65,8 +65,12 @@ impl CanvasScrollbarGeometry {
 }
 
 impl TileRevealState {
-    pub(super) fn new(tile_ids: &[String], scale: f32) -> Self {
-        let timeline = RevealTimeline::new(scale);
+    pub(super) fn new_with_mode(
+        tile_ids: &[String],
+        scale: f32,
+        mode: bicktop_core::TileRevealMode,
+    ) -> Self {
+        let timeline = RevealTimeline::new_with_mode(scale, mode);
         let order = tile_ids
             .iter()
             .enumerate()
@@ -77,6 +81,10 @@ impl TileRevealState {
             elapsed_ms: 0,
             order,
         }
+    }
+
+    pub(super) fn new(tile_ids: &[String], scale: f32) -> Self {
+        Self::new_with_mode(tile_ids, scale, bicktop_core::TileRevealMode::Staggered)
     }
 
     pub(super) fn advance(&mut self, delta_ms: u32) -> bool {
@@ -112,7 +120,8 @@ impl TileRevealState {
     }
 
     pub(super) fn finished(tile_ids: &[String], scale: f32) -> Self {
-        let mut state = Self::new(tile_ids, scale);
+        let mut state =
+            Self::new_with_mode(tile_ids, scale, bicktop_core::TileRevealMode::Staggered);
         state.finish();
         state
     }

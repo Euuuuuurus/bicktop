@@ -1,5 +1,9 @@
 pub mod list_view;
+pub mod onboarding;
+pub mod onboarding_demos;
 pub mod power_menu;
 pub mod rail;
 pub mod search_flyout;
 pub mod settings_window;
+pub mod tile_color_dialog;
+pub mod tile_icon_dialog;

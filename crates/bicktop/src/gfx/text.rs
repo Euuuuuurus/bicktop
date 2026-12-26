@@ -10,10 +10,11 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory,
-    IDWriteFontCollection, IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
+    IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -34,6 +35,7 @@ pub enum HAlign {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum VAlign {
     Center,
+    Top,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -297,7 +299,10 @@ impl TextRenderer {
                 })
                 .map_err(|error| format!("设置文本水平对齐失败：{error}"))?;
             format
-                .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)
+                .SetParagraphAlignment(match key.valign {
+                    VAlign::Center => DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                    VAlign::Top => DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+                })
                 .map_err(|error| format!("设置文本垂直对齐失败：{error}"))?;
             format
                 .SetWordWrapping(if key.single_line {

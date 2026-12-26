@@ -1,15 +1,42 @@
 use super::*;
 
-pub(crate) fn resolved_accent(settings: &Settings) -> D2D1_COLOR_F {
+pub(crate) fn resolved_accent_rgb(settings: &Settings) -> [u8; 3] {
     if settings.follow_system_theme
         && let Some(accent) = system_accent_color()
     {
-        return rgb_color(accent);
+        return accent;
     }
-    rgb_color(settings.theme_color.channels())
+    settings.theme_color.channels()
+}
+
+pub(crate) fn resolved_accent(settings: &Settings) -> D2D1_COLOR_F {
+    rgb_color(resolved_accent_rgb(settings))
 }
 
 pub(crate) fn system_accent_color() -> Option<[u8; 3]> {
+    // Prefer HKCU\Software\Microsoft\Windows\DWM\AccentColor (ABGR DWORD), which
+    // matches the exact color shown in Windows Personalization Settings.
+    let mut accent = 0_u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: Output buffer matches RRF_RT_REG_DWORD and strings are static.
+    let status = unsafe {
+        windows::Win32::System::Registry::RegGetValueW(
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            windows::core::w!(r"Software\Microsoft\Windows\DWM"),
+            windows::core::w!("AccentColor"),
+            windows::Win32::System::Registry::RRF_RT_REG_DWORD,
+            None,
+            Some((&mut accent as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    if status.is_ok() && accent != 0 {
+        return Some([
+            (accent & 0xFF) as u8,
+            ((accent >> 8) & 0xFF) as u8,
+            ((accent >> 16) & 0xFF) as u8,
+        ]);
+    }
     let mut colorization = 0_u32;
     let mut opaque_blend = windows::core::BOOL(0);
     // SAFETY: Both pointers are valid writable out parameters for this call.

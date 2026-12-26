@@ -354,6 +354,7 @@ fn synthetic_render_model_with_options<'a>(
         active_tile_drag,
         active_tile_resize: None,
         active_group_drag,
+        active_marquee: None,
         tile_drag_settle,
         icons: None,
         hovered,

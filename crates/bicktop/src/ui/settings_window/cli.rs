@@ -74,7 +74,7 @@ pub fn run_png_cli_from_args() -> Option<Result<(), String>> {
                 ));
             }
         },
-        None => SettingsPage::BackdropAndMaterial,
+        None => SettingsPage::Theme,
     };
     let scroll_dip = match args.iter().position(|argument| argument == "--scroll") {
         Some(scroll_index) => match args

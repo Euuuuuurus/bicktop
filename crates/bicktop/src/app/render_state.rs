@@ -81,6 +81,7 @@ impl App {
         ));
         visible.sort_unstable();
         visible.dedup();
+        let global_icon_scale = self.settings.icon_scale;
         let mut requests = Vec::with_capacity(visible.len() * 3);
         let mut push = |target: &str, kind: TileSourceKind, display_dip: f32| {
             requests.push(IconRequestSpec::new(
@@ -93,6 +94,7 @@ impl App {
             let Some(tile) = self.tile_board.tiles.get(index) else {
                 continue;
             };
+            let tile_icon_scale = (global_icon_scale * tile.icon_scale_factor()).clamp(0.30, 3.0);
             let icon_target = tile.custom_icon_path.as_deref().unwrap_or(&tile.target);
             let icon_kind = if tile.custom_icon_path.is_some() {
                 TileSourceKind::File
@@ -126,11 +128,11 @@ impl App {
                 continue;
             }
             match tile.size {
-                TileSize::Small => push(icon_target, icon_kind, SMALL_ICON_DIP),
+                TileSize::Small => push(icon_target, icon_kind, SMALL_ICON_DIP * tile_icon_scale),
                 TileSize::Medium if tile.kind == TileSourceKind::Folder => {
                     // The folder's own icon supplies the tile accent while the
                     // four preview cells use real child icons.
-                    push(icon_target, icon_kind, MEDIUM_ICON_DIP);
+                    push(icon_target, icon_kind, MEDIUM_ICON_DIP * tile_icon_scale);
                     if let Some(snapshot) = self
                         .folder_snapshots
                         .get(&folder_snapshot_key(Path::new(&tile.target)))
@@ -141,7 +143,7 @@ impl App {
                         }
                     }
                 }
-                TileSize::Medium => push(icon_target, icon_kind, MEDIUM_ICON_DIP),
+                TileSize::Medium => push(icon_target, icon_kind, MEDIUM_ICON_DIP * tile_icon_scale),
                 TileSize::Wide if tile.kind == TileSourceKind::Folder => {
                     push(&tile.target, tile.kind, MEDIUM_ICON_DIP);
                     let Some(placement) = layout
@@ -183,7 +185,7 @@ impl App {
                         }
                     }
                 }
-                TileSize::Wide => push(icon_target, icon_kind, WIDE_ICON_DIP),
+                TileSize::Wide => push(icon_target, icon_kind, WIDE_ICON_DIP * tile_icon_scale),
                 TileSize::Large if tile.kind == TileSourceKind::Folder => {
                     push(&tile.target, tile.kind, LARGE_HEADER_ICON_DIP);
                     push(&tile.target, tile.kind, LARGE_ICON_DIP);
@@ -228,17 +230,17 @@ impl App {
                 }
                 TileSize::Large => {
                     push(icon_target, icon_kind, LARGE_HEADER_ICON_DIP);
-                    push(icon_target, icon_kind, LARGE_ICON_DIP);
+                    push(icon_target, icon_kind, LARGE_ICON_DIP * tile_icon_scale);
                 }
                 TileSize::Custom { cols, rows } => {
                     let min_span = cols.min(rows);
                     if min_span <= 1 {
-                        push(icon_target, icon_kind, SMALL_ICON_DIP);
+                        push(icon_target, icon_kind, SMALL_ICON_DIP * tile_icon_scale);
                     } else if min_span >= 4 {
                         push(icon_target, icon_kind, LARGE_HEADER_ICON_DIP);
-                        push(icon_target, icon_kind, LARGE_ICON_DIP);
+                        push(icon_target, icon_kind, LARGE_ICON_DIP * tile_icon_scale);
                     } else {
-                        push(icon_target, icon_kind, MEDIUM_ICON_DIP);
+                        push(icon_target, icon_kind, MEDIUM_ICON_DIP * tile_icon_scale);
                     }
                 }
             }

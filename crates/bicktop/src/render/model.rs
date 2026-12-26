@@ -309,6 +309,7 @@ impl<'a> RenderModel<'a> {
             active_tile_drag: app.active_tile_drag.clone(),
             active_tile_resize: app.active_tile_resize,
             active_group_drag: app.active_group_drag.clone(),
+            active_marquee: app.active_marquee.as_ref().map(|m| m.content_rect()),
             tile_drag_settle: app.tile_drag_settle.clone(),
             icons: Some(&app.icons),
             hovered: app.hovered,

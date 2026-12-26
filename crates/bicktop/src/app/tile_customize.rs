@@ -111,6 +111,9 @@ impl App {
                 tile.custom_color = None;
                 tile.custom_icon_path = None;
                 tile.title_override = None;
+                tile.icon_scale_pct = None;
+                tile.icon_offset_x_pct = 0;
+                tile.icon_offset_y_pct = 0;
             }
         }
         self.tiles_pending = true;
@@ -157,6 +160,194 @@ impl App {
         }
         self.push_undo_snapshot();
         self.import_dropped_paths(paths)
+    }
+
+    pub(super) fn open_tile_color_dialog(&mut self, primary: Option<usize>) {
+        let mut indices = self.selection.selected_indices();
+        if indices.is_empty()
+            && let Some(index) = primary
+        {
+            indices.push(index);
+        }
+        if indices.is_empty() {
+            return;
+        }
+        let backups: Vec<(String, Option<u8>, Option<bicktop_core::RgbColor>)> = indices
+            .iter()
+            .filter_map(|&i| {
+                let t = self.tile_board.tiles.get(i)?;
+                Some((t.id.clone(), t.color_override, t.custom_color))
+            })
+            .collect();
+        let first_tile = indices.first().and_then(|&i| self.tile_board.tiles.get(i));
+        let initial_choice = match first_tile {
+            Some(t) if t.custom_color.is_some() => {
+                crate::ui::tile_color_dialog::TileColorChoice::Custom(t.custom_color.unwrap())
+            }
+            Some(t) if t.color_override.is_some() => {
+                crate::ui::tile_color_dialog::TileColorChoice::Preset(t.color_override.unwrap())
+            }
+            _ => crate::ui::tile_color_dialog::TileColorChoice::Auto,
+        };
+        let initial_rgb = match initial_choice {
+            crate::ui::tile_color_dialog::TileColorChoice::Custom(c) => c,
+            crate::ui::tile_color_dialog::TileColorChoice::Preset(idx) => {
+                let p = TILE_COLOR_PRESETS[usize::from(idx).min(TILE_COLOR_PRESETS.len() - 1)];
+                bicktop_core::RgbColor::new(p[0], p[1], p[2])
+            }
+            crate::ui::tile_color_dialog::TileColorChoice::Auto => self.settings.theme_color,
+        };
+        self.tile_color_session = Some(backups);
+        let slots = self.settings.recent_custom_colors.clone();
+        if let Err(error) =
+            crate::ui::tile_color_dialog::open(self.hwnd, initial_choice, initial_rgb, slots)
+        {
+            self.tile_color_session = None;
+            self.status_text = error;
+            self.status_is_error = true;
+        }
+    }
+
+    pub fn apply_tile_color_session(
+        &mut self,
+        choice: Option<crate::ui::tile_color_dialog::TileColorChoice>,
+        commit: bool,
+    ) {
+        let Some(backups) = (if commit {
+            self.tile_color_session.take()
+        } else {
+            self.tile_color_session.clone()
+        }) else {
+            return;
+        };
+        match choice {
+            Some(selected) => {
+                if commit {
+                    self.push_undo_snapshot();
+                }
+                for (id, _, _) in &backups {
+                    if let Some(tile) = self.tile_board.tiles.iter_mut().find(|t| t.id == *id) {
+                        match selected {
+                            crate::ui::tile_color_dialog::TileColorChoice::Auto => {
+                                tile.color_override = None;
+                                tile.custom_color = None;
+                            }
+                            crate::ui::tile_color_dialog::TileColorChoice::Preset(idx) => {
+                                tile.color_override = Some(idx);
+                                tile.custom_color = None;
+                            }
+                            crate::ui::tile_color_dialog::TileColorChoice::Custom(rgb) => {
+                                tile.color_override = None;
+                                tile.custom_color = Some(rgb);
+                            }
+                        }
+                    }
+                }
+                if commit {
+                    self.tiles_pending = true;
+                    self.status_text = "已更新磁贴颜色（Ctrl+Z 撤销）".to_owned();
+                    self.status_is_error = false;
+                }
+            }
+            None => {
+                // Cancel: restore original colors.
+                let backups = self.tile_color_session.take().unwrap_or(backups);
+                for (id, ovr, custom) in backups {
+                    if let Some(tile) = self.tile_board.tiles.iter_mut().find(|t| t.id == id) {
+                        tile.color_override = ovr;
+                        tile.custom_color = custom;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn save_custom_tile_color_slot(&mut self, color: bicktop_core::RgbColor) {
+        bicktop_core::push_recent_custom_color(&mut self.settings.recent_custom_colors, color);
+        self.settings_pending = true;
+        self.persist_settings();
+    }
+
+    pub(super) fn open_tile_icon_dialog(&mut self, primary: Option<usize>) {
+        let mut indices = self.selection.selected_indices();
+        if indices.is_empty()
+            && let Some(index) = primary
+        {
+            indices.push(index);
+        }
+        if indices.is_empty() {
+            return;
+        }
+        let backups: Vec<(String, Option<u16>, i8, i8)> = indices
+            .iter()
+            .filter_map(|&i| {
+                let t = self.tile_board.tiles.get(i)?;
+                Some((
+                    t.id.clone(),
+                    t.icon_scale_pct,
+                    t.icon_offset_x_pct,
+                    t.icon_offset_y_pct,
+                ))
+            })
+            .collect();
+        let first = indices.first().and_then(|&i| self.tile_board.tiles.get(i));
+        let initial = crate::ui::tile_icon_dialog::TileIconAdjust {
+            scale_pct: first.and_then(|t| t.icon_scale_pct).unwrap_or(100),
+            offset_x_pct: first.map_or(0, |t| t.icon_offset_x_pct),
+            offset_y_pct: first.map_or(0, |t| t.icon_offset_y_pct),
+        };
+        self.tile_icon_session = Some(backups);
+        let accent_rgb = crate::render::resolved_accent_rgb(&self.settings);
+        if let Err(error) = crate::ui::tile_icon_dialog::open(self.hwnd, initial, accent_rgb) {
+            self.tile_icon_session = None;
+            self.status_text = error;
+            self.status_is_error = true;
+        }
+    }
+
+    pub fn apply_tile_icon_session(
+        &mut self,
+        value: Option<crate::ui::tile_icon_dialog::TileIconAdjust>,
+        commit: bool,
+    ) {
+        let Some(backups) = (if commit {
+            self.tile_icon_session.take()
+        } else {
+            self.tile_icon_session.clone()
+        }) else {
+            return;
+        };
+        match value {
+            Some(adj) => {
+                if commit {
+                    self.push_undo_snapshot();
+                }
+                for (id, _, _, _) in &backups {
+                    if let Some(tile) = self.tile_board.tiles.iter_mut().find(|t| t.id == *id) {
+                        tile.icon_scale_pct = (adj.scale_pct != 100).then_some(adj.scale_pct);
+                        tile.icon_offset_x_pct = adj.offset_x_pct;
+                        tile.icon_offset_y_pct = adj.offset_y_pct;
+                    }
+                }
+                self.sync_visible_icons();
+                if commit {
+                    self.tiles_pending = true;
+                    self.status_text = "已调整图标大小与位置（Ctrl+Z 撤销）".to_owned();
+                    self.status_is_error = false;
+                }
+            }
+            None => {
+                let backups = self.tile_icon_session.take().unwrap_or(backups);
+                for (id, scale, ox, oy) in backups {
+                    if let Some(tile) = self.tile_board.tiles.iter_mut().find(|t| t.id == id) {
+                        tile.icon_scale_pct = scale;
+                        tile.icon_offset_x_pct = ox;
+                        tile.icon_offset_y_pct = oy;
+                    }
+                }
+                self.sync_visible_icons();
+            }
+        }
     }
 }
 

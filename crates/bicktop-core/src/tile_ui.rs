@@ -554,6 +554,52 @@ impl TileSelection {
         }
     }
 
+    /// Apply a click using an explicit visual ordering (left-to-right, top-to-bottom).
+    /// Consecutive Shift-clicks preserve the anchor just like Windows Explorer.
+    pub fn click_in_order(
+        &mut self,
+        index: usize,
+        toggle: bool,
+        range: bool,
+        ordered_indices: &[usize],
+    ) {
+        if range {
+            let anchor = self.anchor.or(self.focused).unwrap_or(index);
+            if let (Some(a), Some(b)) = (
+                ordered_indices.iter().position(|&item| item == anchor),
+                ordered_indices.iter().position(|&item| item == index),
+            ) {
+                let (lo, hi) = (a.min(b), a.max(b));
+                self.selected = ordered_indices[lo..=hi].iter().copied().collect();
+                self.focused = Some(index);
+                self.anchor = Some(anchor);
+                return;
+            }
+        }
+        self.click(index, toggle, range);
+    }
+
+    /// Replace selection with marquee-box hits, optionally unioned with `base`.
+    pub fn set_marquee_selection(
+        &mut self,
+        indices: &[usize],
+        additive: bool,
+        base: &HashSet<usize>,
+    ) {
+        self.selected = if additive {
+            base.iter()
+                .copied()
+                .chain(indices.iter().copied())
+                .collect()
+        } else {
+            indices.iter().copied().collect()
+        };
+        if let Some(&last) = indices.last() {
+            self.focused = Some(last);
+            self.anchor.get_or_insert(last);
+        }
+    }
+
     pub fn select_all(&mut self, count: usize) {
         self.selected = (0..count).collect();
         if self.focused.is_none() && count > 0 {
@@ -1289,8 +1335,39 @@ pub struct GroupDragTarget {
     pub after: bool,
 }
 
-/// Resolve a group drag to the nearest other group. The upper half inserts
-/// before the target group and the lower half inserts after it.
+/// Compute visual tile reading order across groups: each group in persisted
+/// order, and tiles inside each group sorted top-to-bottom, then left-to-right.
+#[must_use]
+pub fn visual_tile_order(layout: &GroupedLayout) -> Vec<usize> {
+    let mut ordered = Vec::with_capacity(layout.placements.len());
+    for group in &layout.groups {
+        let mut group_items: Vec<&GridPlacement> = layout
+            .placements
+            .iter()
+            .filter(|placement| group.tile_indices.contains(&placement.tile_index))
+            .collect();
+        group_items.sort_by_key(|placement| {
+            (
+                placement.rect.y.round() as i32,
+                placement.rect.x.round() as i32,
+                placement.tile_index,
+            )
+        });
+        ordered.extend(
+            group_items
+                .into_iter()
+                .map(|placement| placement.tile_index),
+        );
+    }
+    ordered
+}
+
+/// Resolve a group drag to the nearest other group.
+/// - When the pointer is horizontally inside a group column, compare against
+///   that group's full vertical midpoint (header + content) instead of just
+///   the thin header bar.
+/// - When dragging across horizontal waterfall columns, compare against the
+///   target group's horizontal midpoint so left/right insertion matches intent.
 #[must_use]
 pub fn resolve_group_drag_target(
     layout: &GroupedLayout,
@@ -1310,6 +1387,13 @@ pub fn resolve_group_drag_target(
         return None;
     }
     let local_y = y_dip + scroll_dip;
+    let group_bottom = |group: &GroupBand| {
+        if group.collapsed {
+            group.header_rect.y + group.header_rect.height
+        } else {
+            group.content_bottom.max(group.content_top)
+        }
+    };
     let (_, target) = layout
         .groups
         .iter()
@@ -1318,11 +1402,7 @@ pub fn resolve_group_drag_target(
         .min_by(|(left_index, left), (right_index, right)| {
             let distance = |group: &GroupBand| {
                 let rect = group.header_rect;
-                let bottom = if group.collapsed {
-                    rect.y + rect.height
-                } else {
-                    group.content_bottom.max(group.content_top)
-                };
+                let bottom = group_bottom(group);
                 let dx = if x_dip < rect.x {
                     rect.x - x_dip
                 } else if x_dip > rect.x + rect.width {
@@ -1343,9 +1423,19 @@ pub fn resolve_group_drag_target(
                 .total_cmp(&distance(right))
                 .then_with(|| left_index.cmp(right_index))
         })?;
+    let rect = target.header_rect;
+    let bottom = group_bottom(target);
+    let inside_col = x_dip >= rect.x && x_dip <= rect.x + rect.width;
+    let after = if inside_col {
+        let mid_y = (rect.y + bottom) * 0.5;
+        local_y > mid_y
+    } else {
+        let mid_x = rect.x + rect.width * 0.5;
+        x_dip > mid_x
+    };
     Some(GroupDragTarget {
         group_id: target.group_id.clone(),
-        after: local_y > target.header_rect.y + target.header_rect.height * 0.5,
+        after,
     })
 }
 
@@ -2224,17 +2314,17 @@ mod tests {
         board.tiles[1].group = "work".to_owned();
         board.tiles[2].group = "play".to_owned();
         let layout = pack_grouped(&board, 6, 1000.0);
-        let play = layout
+        let play_band = layout
             .groups
             .iter()
             .find(|group| group.group_id == "play")
-            .expect("play group")
-            .header_rect;
+            .expect("play group");
+        let play = play_band.header_rect;
         let target = resolve_group_drag_target(
             &layout,
             "work",
             play.x + 20.0,
-            play.y + play.height * 0.9,
+            play_band.content_bottom - 10.0,
             0.0,
         )
         .expect("group target");
@@ -2468,5 +2558,99 @@ mod tests {
             ),
             (None, None)
         );
+    }
+
+    #[test]
+    fn shift_selection_follows_visual_order_and_marquee_updates_selection() {
+        let mut board = TileBoard::default();
+        // Deliberately push tiles in reverse/scrambled array order relative to grid positions.
+        for (idx, (col, row)) in [(4, 0), (0, 2), (2, 0), (0, 0), (2, 2)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut tile = Tile::new(
+                TileSourceKind::File,
+                format!("C:\\t\\item-{idx}.txt"),
+                TileSize::Medium,
+                DESKTOP_GROUP_ID,
+            );
+            tile.grid_col = Some(col);
+            tile.grid_row = Some(row);
+            board.tiles.push(tile);
+        }
+        let layout = pack_grouped(&board, 6, 800.0);
+        let order = visual_tile_order(&layout);
+        // Expected reading order: (0,0)->3, (2,0)->2, (4,0)->0, (0,2)->1, (2,2)->4.
+        assert_eq!(order, vec![3, 2, 0, 1, 4]);
+
+        let mut selection = TileSelection::default();
+        selection.click_in_order(3, false, false, &order);
+        selection.click_in_order(0, false, true, &order);
+        assert_eq!(selection.selected_indices(), vec![0, 2, 3]);
+
+        // Marquee additive preserves base selection.
+        let base: HashSet<usize> = [3].into_iter().collect();
+        selection.set_marquee_selection(&[1, 4], true, &base);
+        assert_eq!(selection.selected_indices(), vec![1, 3, 4]);
+    }
+
+    #[test]
+    fn group_drag_target_uses_full_body_midpoint_and_column_side() {
+        let mut board = TileBoard {
+            groups: vec![
+                TileGroup {
+                    id: DESKTOP_GROUP_ID.to_owned(),
+                    title: "A".to_owned(),
+                    collapsed: false,
+                },
+                TileGroup {
+                    id: "g2".to_owned(),
+                    title: "B".to_owned(),
+                    collapsed: false,
+                },
+            ],
+            ..TileBoard::default()
+        };
+        for i in 0..6 {
+            board.tiles.push(Tile::new(
+                TileSourceKind::File,
+                format!("C:\\a\\{i}.txt"),
+                TileSize::Medium,
+                DESKTOP_GROUP_ID,
+            ));
+            board.tiles.push(Tile::new(
+                TileSourceKind::File,
+                format!("C:\\b\\{i}.txt"),
+                TileSize::Medium,
+                "g2",
+            ));
+        }
+        // Narrow canvas forces vertical stacking (1 column).
+        let layout = pack_grouped(&board, 6, 340.0);
+        let g2 = layout
+            .groups
+            .iter()
+            .find(|g| g.group_id == "g2")
+            .expect("g2");
+        let upper_y = g2.header_rect.y + 40.0;
+        let lower_y = g2.content_bottom - 20.0;
+        let upper = resolve_group_drag_target(
+            &layout,
+            DESKTOP_GROUP_ID,
+            g2.header_rect.x + 10.0,
+            upper_y,
+            0.0,
+        )
+        .expect("upper target");
+        let lower = resolve_group_drag_target(
+            &layout,
+            DESKTOP_GROUP_ID,
+            g2.header_rect.x + 10.0,
+            lower_y,
+            0.0,
+        )
+        .expect("lower target");
+        assert!(!upper.after, "upper half of tall group must insert before");
+        assert!(lower.after, "lower half of tall group must insert after");
     }
 }

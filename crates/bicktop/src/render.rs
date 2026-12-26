@@ -72,6 +72,7 @@ mod cache;
 mod canvas;
 mod canvas_drag;
 mod color;
+pub(crate) use color::resolved_accent_rgb;
 mod context_menu;
 mod footer;
 mod foundation;
@@ -213,6 +214,7 @@ struct CanvasTileVisual<'a> {
     corner_radius_dip: f32,
     tile_color_mode: TileColorMode,
     tile_opacity: f32,
+    global_icon_scale: f32,
     show_tile_labels: bool,
     hover_reveal_intensity: f32,
     pointer_x: i32,
@@ -263,6 +265,7 @@ struct RenderModel<'a> {
     active_tile_drag: Option<ActiveTileDrag>,
     active_tile_resize: Option<crate::app::ActiveTileResize>,
     active_group_drag: Option<ActiveGroupDrag>,
+    active_marquee: Option<GridRect>,
     tile_drag_settle: Option<TileDragSettle>,
     icons: Option<&'a IconService>,
     hovered: Option<usize>,

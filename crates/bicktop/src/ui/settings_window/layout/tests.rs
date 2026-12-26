@@ -18,8 +18,8 @@ fn assert_no_overlap(layout: &SettingsLayout) {
 }
 
 #[test]
-fn six_settings_pages_never_overlap_across_sizes_and_dpis() {
-    assert_eq!(SettingsPage::ALL.len(), 6);
+fn eight_settings_pages_never_overlap_across_sizes_and_dpis() {
+    assert_eq!(SettingsPage::ALL.len(), 8);
     let sizes = [
         (640, 480, 1.0),
         (920, 640, 1.0),
@@ -69,14 +69,7 @@ fn six_settings_pages_never_overlap_across_sizes_and_dpis() {
 }
 
 fn backdrop(settings: Settings) -> SettingsLayout {
-    SettingsLayout::new_with_settings(
-        SettingsPage::BackdropAndMaterial,
-        1280,
-        900,
-        1.0,
-        0.0,
-        &settings,
-    )
+    SettingsLayout::new_with_settings(SettingsPage::Theme, 1280, 900, 1.0, 0.0, &settings)
 }
 
 #[test]
@@ -233,7 +226,7 @@ fn cross_page_settings_search_matches_chinese_english_and_initials() {
     assert!(!search_settings("ct").is_empty());
     assert!(search_settings("   ").is_empty());
     let list = SettingsLayout::new_with_settings(
-        SettingsPage::ListAndData,
+        SettingsPage::ConfigAndSync,
         920,
         640,
         1.0,

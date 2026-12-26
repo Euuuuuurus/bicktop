@@ -8,7 +8,10 @@ use bicktop_core::{
     WindowShadowLevel,
 };
 
-use super::pages_extra::{draw_about, draw_list, draw_mode_and_summon, draw_motion};
+use super::pages_extra::{
+    draw_about, draw_config_and_sync, draw_list, draw_mode_and_summon, draw_motion,
+    draw_taskbar_host,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_controls(
@@ -32,7 +35,7 @@ pub(super) fn draw_controls(
             pressed,
             editing_slider,
         ),
-        SettingsPage::BackdropAndMaterial => draw_backdrop(
+        SettingsPage::Theme => draw_theme(
             draw,
             text,
             layout,
@@ -52,7 +55,7 @@ pub(super) fn draw_controls(
             pressed,
             editing_slider,
         ),
-        SettingsPage::MotionAndFeedback => draw_motion(
+        SettingsPage::Motion => draw_motion(
             draw,
             text,
             layout,
@@ -62,15 +65,21 @@ pub(super) fn draw_controls(
             pressed,
             editing_slider,
         ),
-        SettingsPage::ListAndData => {
+        SettingsPage::ListView => {
             draw_list(draw, text, layout, settings, accent_rgb, hovered, pressed)
+        }
+        SettingsPage::ConfigAndSync => {
+            draw_config_and_sync(draw, text, layout, settings, accent_rgb, hovered, pressed)
+        }
+        SettingsPage::TaskbarHost => {
+            draw_taskbar_host(draw, text, layout, settings, accent_rgb, hovered, pressed)
         }
         SettingsPage::About => draw_about(draw, text, layout, accent_rgb, hovered, pressed),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_backdrop(
+fn draw_theme(
     draw: &Drawing<'_>,
     text: &TextRenderer,
     layout: &SettingsLayout,
@@ -80,6 +89,27 @@ fn draw_backdrop(
     pressed: Option<SettingsControlId>,
     editing: Option<(SettingsControlId, &str)>,
 ) {
+    switch_ctrl(
+        draw,
+        layout,
+        SettingsControlId::FollowSystemSwitch,
+        settings.follow_system_theme,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
+    draw_swatches(
+        draw,
+        text,
+        layout,
+        &SETTINGS_THEME_COLOR_PRESETS,
+        settings.theme_color.channels(),
+        SettingsControlId::Swatch,
+        ColorPickerTarget::Theme,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
     let desktop = settings.run_mode == bicktop_core::RunMode::Desktop;
     if !desktop {
         for effect in BackgroundEffect::ALL {
@@ -312,6 +342,19 @@ fn draw_tiles(
         draw,
         text,
         layout,
+        SettingsControlId::IconScaleSlider,
+        settings.icon_scale,
+        bicktop_core::ICON_SCALE_LIMITS,
+        &format!("{}%", (settings.icon_scale * 100.0).round() as i32),
+        hovered,
+        pressed,
+        accent_rgb,
+        editing,
+    );
+    draw_slider(
+        draw,
+        text,
+        layout,
         SettingsControlId::TileGapSlider,
         settings.tile_gap_dip,
         TILE_GAP_LIMITS,
@@ -387,27 +430,6 @@ fn draw_tiles(
         layout,
         SettingsControlId::AutoContrastSwitch,
         settings.auto_contrast,
-        hovered,
-        pressed,
-        accent_rgb,
-    );
-    switch_ctrl(
-        draw,
-        layout,
-        SettingsControlId::FollowSystemSwitch,
-        settings.follow_system_theme,
-        hovered,
-        pressed,
-        accent_rgb,
-    );
-    draw_swatches(
-        draw,
-        text,
-        layout,
-        &SETTINGS_THEME_COLOR_PRESETS,
-        settings.theme_color.channels(),
-        SettingsControlId::Swatch,
-        ColorPickerTarget::Theme,
         hovered,
         pressed,
         accent_rgb,

@@ -30,10 +30,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_COPYDATA, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
     WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-    WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_SYSKEYDOWN,
-    WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
+    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR, w};
 
@@ -56,6 +56,7 @@ pub const WM_APP_IMPORT_START_PINS: u32 = WM_APP + 7;
 pub const WM_APP_REDRAW: u32 = WM_APP + 9;
 pub const WM_APP_TRAY: u32 = WM_APP + 10;
 pub const WM_APP_SYNC_USER_START_MENU: u32 = WM_APP + 11;
+pub const WM_APP_OPEN_ONBOARDING: u32 = WM_APP + 12;
 const TIMER_MAINTAIN_DESKTOP: usize = 1;
 const TIMER_ANIMATION: usize = 2;
 const TIMER_SETTINGS: usize = 3;
@@ -147,6 +148,9 @@ unsafe extern "system" fn window_proc(
     let app = unsafe { &mut *app_ptr };
     consume_settings_open_request(hwnd, app);
 
+    if let Some(result) = aux_dialogs::try_handle(hwnd, app, message, wparam) {
+        return result;
+    }
     match message {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
@@ -259,11 +263,16 @@ unsafe extern "system" fn window_proc(
                 let _ = app.refresh_background(true);
             }
             let _ = app.reload_settings_if_changed();
+            taskbar_host::sync_taskbar_host(hwnd, &app.settings);
             if app.run_mode == bicktop_core::RunMode::Start {
                 crate::start_mode::maintain(hwnd, &app.settings);
             }
             finish_start_exit_if_ready(hwnd, app);
             sync_animation_timers(hwnd, app);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == taskbar_host::TIMER_TASKBAR_HOST => {
+            taskbar_host::sync_taskbar_host(hwnd, &app.settings);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_ANIMATION => {
@@ -382,6 +391,14 @@ unsafe extern "system" fn window_proc(
             }
             schedule_pending_persist(hwnd, app);
             if changed {
+                invalidate(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_MBUTTONDOWN => {
+            let (x, y) = unpack_xy(lparam);
+            if app.on_mbutton_down(x, y, modifier_down(VK_CONTROL), modifier_down(VK_SHIFT)) {
+                sync_animation_timers(hwnd, app);
                 invalidate(hwnd);
             }
             LRESULT(0)
@@ -764,6 +781,7 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+mod aux_dialogs;
 mod ime;
 mod input;
 use input::*;
@@ -773,6 +791,8 @@ use pacing::*;
 mod runtime;
 use runtime::*;
 mod shadow;
+mod taskbar_host;
+mod taskbar_icon;
 mod tray;
 
 #[cfg(test)]

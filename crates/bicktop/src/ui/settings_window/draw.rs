@@ -206,11 +206,7 @@ pub fn render_settings_frame(
         brush: &brush,
         scale,
     };
-    let accent_rgb = if settings.follow_system_theme {
-        [0, 120, 212]
-    } else {
-        settings.theme_color.channels()
-    };
+    let accent_rgb = crate::render::resolved_accent_rgb(settings);
     let accent = rgba(accent_rgb, 1.0);
 
     let clear = rgba(SETTINGS_CONTENT_RGB, 1.0);
@@ -221,7 +217,7 @@ pub fn render_settings_frame(
         DipRect::new(0.0, 0.0, SETTINGS_NAV_WIDTH_DIP, layout.height_dip),
         rgba(SETTINGS_NAV_RGB, 1.0),
     );
-    draw_navigation(&draw, &text, &layout, accent, state);
+    draw_navigation(&draw, &text, &layout, accent, state, settings);
     let page_heading = if !state.search_query.trim().is_empty() {
         "搜索设置"
     } else {
@@ -313,6 +309,7 @@ fn draw_navigation(
     layout: &SettingsLayout,
     accent: D2D1_COLOR_F,
     state: SettingsRenderState<'_>,
+    settings: &Settings,
 ) {
     if let Some(box_rect) = layout.control(SettingsControlId::SearchBox) {
         let outline = if state.search_focused {
@@ -362,11 +359,11 @@ fn draw_navigation(
         } else if state.hovered == Some(SettingsControlId::Nav(page)) {
             draw.fill_rect(rect, white(0.04));
         }
-        draw_page_icon(draw, page, rect.x + 20.0, rect.y + 14.0, white(0.92));
+        draw_page_icon(draw, page, rect.x + 20.0, rect.y + 9.0, white(0.92));
         draw.text(
             text,
             page.label(),
-            DipRect::new(rect.x + 56.0, rect.y + 12.0, 160.0, 20.0),
+            DipRect::new(rect.x + 56.0, rect.y + 7.0, 160.0, 20.0),
             14.0,
             if selected {
                 WEIGHT_SEMI_BOLD
@@ -374,6 +371,67 @@ fn draw_navigation(
                 WEIGHT_NORMAL
             },
             white(if selected { 0.96 } else { 0.80 }),
+        );
+    }
+    if let Some(tray_rect) = layout.control(SettingsControlId::ToggleTrayIcon) {
+        draw.line(
+            (16.0, tray_rect.y - 12.0),
+            (SETTINGS_NAV_WIDTH_DIP - 16.0, tray_rect.y - 12.0),
+            white(0.10),
+            1.0,
+        );
+        let hovered = state.hovered == Some(SettingsControlId::ToggleTrayIcon);
+        let pressed = state.pressed == Some(SettingsControlId::ToggleTrayIcon);
+        let bg = if pressed {
+            white(0.06)
+        } else if hovered {
+            white(0.12)
+        } else {
+            white(0.05)
+        };
+        draw.rounded(tray_rect, 4.0, bg, Some(white(0.14)));
+        let label = if settings.hide_tray_icon {
+            "显示托盘图标"
+        } else {
+            "隐藏托盘图标"
+        };
+        draw.text(
+            text,
+            label,
+            DipRect::new(
+                tray_rect.x + 12.0,
+                tray_rect.y + 8.0,
+                tray_rect.width - 24.0,
+                20.0,
+            ),
+            13.0,
+            WEIGHT_NORMAL,
+            white(0.90),
+        );
+    }
+    if let Some(exit_rect) = layout.control(SettingsControlId::Exit) {
+        let hovered = state.hovered == Some(SettingsControlId::Exit);
+        let pressed = state.pressed == Some(SettingsControlId::Exit);
+        let bg = if pressed {
+            rgba([196, 43, 28], 0.55)
+        } else if hovered {
+            rgba([196, 43, 28], 0.40)
+        } else {
+            rgba([196, 43, 28], 0.16)
+        };
+        draw.rounded(exit_rect, 4.0, bg, Some(rgba([232, 92, 78], 0.45)));
+        draw.text(
+            text,
+            "关闭软件",
+            DipRect::new(
+                exit_rect.x + 12.0,
+                exit_rect.y + 8.0,
+                exit_rect.width - 24.0,
+                20.0,
+            ),
+            13.0,
+            WEIGHT_SEMI_BOLD,
+            white(0.95),
         );
     }
     draw.line(
@@ -390,7 +448,7 @@ fn draw_page_icon(draw: &Drawing<'_>, page: SettingsPage, x: f32, y: f32, color:
             draw.rounded(DipRect::new(x + 1.0, y + 1.0, 14.0, 14.0), 3.0, color, None);
             draw.circle((x + 8.0, y + 8.0), 3.0, rgba(SETTINGS_NAV_RGB, 1.0));
         }
-        SettingsPage::BackdropAndMaterial => {
+        SettingsPage::Theme => {
             draw.circle((x + 8.0, y + 8.0), 7.0, color);
             draw.circle((x + 8.0, y + 8.0), 3.0, rgba(SETTINGS_NAV_RGB, 1.0));
         }
@@ -400,11 +458,11 @@ fn draw_page_icon(draw: &Drawing<'_>, page: SettingsPage, x: f32, y: f32, color:
             draw.rounded(DipRect::new(x, y + 9.0, 6.0, 6.0), 1.0, color, None);
             draw.rounded(DipRect::new(x + 9.0, y + 9.0, 6.0, 6.0), 1.0, color, None);
         }
-        SettingsPage::MotionAndFeedback => {
+        SettingsPage::Motion => {
             draw.circle((x + 4.0, y + 12.0), 2.5, color);
             draw.circle((x + 11.0, y + 5.0), 4.0, color);
         }
-        SettingsPage::ListAndData => {
+        SettingsPage::ListView => {
             for row in 0..3 {
                 draw.circle((x + 1.5, y + 3.0 + row as f32 * 5.5), 1.2, color);
                 draw.rounded(
@@ -414,6 +472,21 @@ fn draw_page_icon(draw: &Drawing<'_>, page: SettingsPage, x: f32, y: f32, color:
                     None,
                 );
             }
+        }
+        SettingsPage::ConfigAndSync => {
+            draw.rounded(DipRect::new(x + 1.0, y + 2.0, 14.0, 12.0), 2.0, color, None);
+            draw.rounded(
+                DipRect::new(x + 3.0, y + 4.0, 10.0, 8.0),
+                1.0,
+                rgba(SETTINGS_NAV_RGB, 1.0),
+                None,
+            );
+            draw.rounded(DipRect::new(x + 5.0, y + 7.0, 6.0, 2.0), 0.5, color, None);
+        }
+        SettingsPage::TaskbarHost => {
+            draw.rounded(DipRect::new(x, y + 10.0, 16.0, 4.0), 1.0, color, None);
+            draw.rounded(DipRect::new(x + 1.0, y + 3.0, 5.0, 5.0), 0.0, color, None);
+            draw.rounded(DipRect::new(x + 7.0, y + 3.0, 5.0, 5.0), 0.0, color, None);
         }
         SettingsPage::About => {
             draw.circle((x + 8.0, y + 8.0), 7.5, color);

@@ -24,8 +24,7 @@ use windows::core::{PCWSTR, w};
 
 use super::super::layout::SettingsControlId;
 use super::super::search::{
-    apply_slider_numeric_text, nudge_slider, reset_slider_to_default, search_settings,
-    slider_edit_seed,
+    apply_slider_numeric_text, reset_slider_to_default, search_settings, slider_edit_seed,
 };
 use super::{SettingsWindowState, window};
 
@@ -111,6 +110,10 @@ impl SettingsWindowState {
                 self.settings.tile_scale =
                     window::lerp_limits(TILE_SCALE_LIMITS.0, TILE_SCALE_LIMITS.1, fraction);
             }
+            SettingsControlId::IconScaleSlider => {
+                let (lo, hi) = bicktop_core::ICON_SCALE_LIMITS;
+                self.settings.icon_scale = window::lerp_limits(lo, hi, fraction);
+            }
             SettingsControlId::TileGapSlider => {
                 self.settings.tile_gap_dip =
                     window::lerp_limits(TILE_GAP_LIMITS.0, TILE_GAP_LIMITS.1, fraction).round();
@@ -167,16 +170,6 @@ impl SettingsWindowState {
         }
     }
 
-    pub(super) fn nudge_hovered_slider(&mut self, id: SettingsControlId, delta: i32) -> bool {
-        let steps = if delta > 0 { 1.0 } else { -1.0 };
-        if nudge_slider(&mut self.settings, id, steps) {
-            self.save_and_notify();
-            true
-        } else {
-            false
-        }
-    }
-
     pub(super) fn activate_control(&mut self, id: SettingsControlId) {
         match id {
             SettingsControlId::SearchBox => {
@@ -209,10 +202,6 @@ impl SettingsWindowState {
             }
             SettingsControlId::ShowTileLabelsSwitch => {
                 self.settings.show_tile_labels = !self.settings.show_tile_labels;
-                self.save_and_notify();
-            }
-            SettingsControlId::HotCornerSwitch => {
-                self.settings.hot_corner_enabled = !self.settings.hot_corner_enabled;
                 self.save_and_notify();
             }
             SettingsControlId::WindowShadow(level) => {
@@ -339,6 +328,39 @@ impl SettingsWindowState {
                 self.settings.start_win_key_enabled = !self.settings.start_win_key_enabled;
                 self.save_and_notify();
             }
+            SettingsControlId::TaskbarStartButtonSwitch => {
+                self.settings.taskbar_start_button_enabled =
+                    !self.settings.taskbar_start_button_enabled;
+                self.save_and_notify();
+            }
+            SettingsControlId::TaskbarStartStyle(style) => {
+                self.settings.taskbar_start_style = style;
+                self.save_and_notify();
+            }
+            SettingsControlId::TaskbarStartColorMode(mode) => {
+                self.settings.taskbar_start_color_mode = mode;
+                self.save_and_notify();
+            }
+            SettingsControlId::TaskbarStartSwatch(index) => {
+                if let Some(color) = SETTINGS_THEME_COLOR_PRESETS.get(index) {
+                    self.settings.taskbar_start_color_mode =
+                        bicktop_core::TaskbarStartColorMode::Custom;
+                    self.settings.taskbar_start_custom_color =
+                        RgbColor::new(color[0], color[1], color[2]);
+                    self.save_and_notify();
+                }
+            }
+            SettingsControlId::TaskbarAppearance(appearance) => {
+                self.settings.taskbar_appearance = appearance;
+                self.save_and_notify();
+            }
+            SettingsControlId::ToggleTrayIcon => {
+                self.settings.hide_tray_icon = !self.settings.hide_tray_icon;
+                self.save_and_notify();
+            }
+            SettingsControlId::OpenOnboarding => {
+                self.post_parent(crate::window::WM_APP_OPEN_ONBOARDING);
+            }
             SettingsControlId::StartHotkey(hotkey) => {
                 self.settings.start_hotkey = hotkey;
                 self.save_and_notify();
@@ -349,6 +371,10 @@ impl SettingsWindowState {
             }
             SettingsControlId::StartAnchor(anchor) => {
                 self.settings.start_anchor = anchor;
+                self.save_and_notify();
+            }
+            SettingsControlId::TileRevealMode(mode) => {
+                self.settings.tile_reveal_mode = mode;
                 self.save_and_notify();
             }
             SettingsControlId::StartAnimation(animation) => {

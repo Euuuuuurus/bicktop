@@ -28,9 +28,11 @@ const CMD_SWITCH_MODE: u32 = 2;
 const CMD_SETTINGS: u32 = 3;
 const CMD_OPEN_CONFIG: u32 = 4;
 const CMD_EXIT: u32 = 5;
+const CMD_ONBOARDING: u32 = 6;
 
 struct TrayState {
     installed: bool,
+    desired_visible: bool,
     icon: HICON,
     light_taskbar: bool,
     icon_size: u32,
@@ -41,6 +43,7 @@ impl Default for TrayState {
     fn default() -> Self {
         Self {
             installed: false,
+            desired_visible: true,
             icon: HICON::default(),
             light_taskbar: false,
             icon_size: 16,
@@ -128,11 +131,30 @@ pub(super) fn init_tray(hwnd: HWND) {
     });
 }
 
+pub(super) fn sync_tray_visibility(hwnd: HWND, visible: bool) {
+    let installed = TRAY.with(|slot| {
+        let mut s = slot.borrow_mut();
+        s.desired_visible = visible;
+        s.installed
+    });
+    if visible && !installed {
+        init_tray(hwnd);
+    } else if !visible && installed {
+        remove_tray(hwnd);
+    }
+}
+
 pub(super) fn reinstall_tray(hwnd: HWND) {
+    if !TRAY.with(|slot| slot.borrow().desired_visible) {
+        return;
+    }
     refresh_tray_inner(hwnd, true);
 }
 
 pub(super) fn refresh_tray_icon(hwnd: HWND) {
+    if !TRAY.with(|slot| slot.borrow().desired_visible) {
+        return;
+    }
     refresh_tray_inner(hwnd, false);
 }
 
@@ -244,6 +266,12 @@ fn show_tray_menu(hwnd: HWND, app: &mut App) {
         let _ = AppendMenuW(
             menu,
             MF_STRING,
+            CMD_ONBOARDING as usize,
+            w!("初次配置与教程..."),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
             CMD_OPEN_CONFIG as usize,
             w!("打开配置目录"),
         );
@@ -290,6 +318,9 @@ fn show_tray_menu(hwnd: HWND, app: &mut App) {
         CMD_SETTINGS => {
             app.settings_open_requested = true;
             consume_settings_open_request(hwnd, app);
+        }
+        CMD_ONBOARDING => {
+            let _ = crate::ui::onboarding::open(hwnd, app.settings.clone(), app.store.clone());
         }
         CMD_OPEN_CONFIG => {
             let dir = crate::config_dir::active_config_dir();

@@ -26,37 +26,24 @@ pub(super) fn build_tile_context_menu(tile: &Tile, unpin_enabled: bool) -> Vec<M
         false,
     ));
     let resize = MenuEntry::submenu("调整大小", true, resize_items);
-    const COLOR_LABELS: [&str; 8] = [
-        "深蓝", "青绿", "靛紫", "紫红", "赭橙", "墨绿", "莓红", "钢蓝",
-    ];
-    let mut personalize = vec![
+    let personalize = vec![
         MenuEntry::action(MenuCommand::Rename, "重命名", true, false),
+        MenuEntry::action(MenuCommand::OpenTileColorPicker, "设置颜色...", true, false),
         MenuEntry::action(MenuCommand::ChooseCustomIcon, "更换图标...", true, false),
         MenuEntry::action(
-            MenuCommand::ResetTileAppearance,
-            "恢复默认外观",
-            tile.color_override.is_some()
-                || tile.custom_color.is_some()
-                || tile.custom_icon_path.is_some()
-                || tile.title_override.is_some(),
+            MenuCommand::OpenTileIconAdjust,
+            "调整图标大小与位置...",
+            true,
             false,
         ),
         MenuEntry::Separator,
         MenuEntry::action(
-            MenuCommand::SetColor(None),
-            "颜色：自动",
-            true,
-            tile.color_override.is_none() && tile.custom_color.is_none(),
+            MenuCommand::ResetTileAppearance,
+            "恢复默认外观",
+            tile.has_custom_appearance(),
+            false,
         ),
     ];
-    personalize.extend(COLOR_LABELS.into_iter().enumerate().map(|(index, label)| {
-        MenuEntry::action(
-            MenuCommand::SetColor(Some(index as u8)),
-            format!("颜色：{label}"),
-            true,
-            tile.custom_color.is_none() && tile.color_override == Some(index as u8),
-        )
-    }));
 
     let mut entries = Vec::with_capacity(11);
     if tile.kind == TileSourceKind::TileFolder {

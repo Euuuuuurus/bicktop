@@ -110,6 +110,8 @@ fn liquid_context_menu_renders_the_glass_popup_surface() {
         target: crate::app::ContextMenuTarget::Canvas,
         pending_hover: None,
         safe_triangle: None,
+        last_pointer_dip: None,
+        submenu_leave_started_at: None,
         age_ms: 0,
     };
     model.context_menu = Some(&menu);

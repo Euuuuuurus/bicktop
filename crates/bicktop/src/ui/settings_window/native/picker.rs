@@ -39,6 +39,10 @@ fn apply_color_picker_result(
                     }
                 }
                 ColorPickerTarget::BackgroundSolid => settings.background_solid_color = color,
+                ColorPickerTarget::TaskbarStart => {
+                    settings.taskbar_start_color_mode = bicktop_core::TaskbarStartColorMode::Custom;
+                    settings.taskbar_start_custom_color = color;
+                }
             }
             push_recent_custom_color(&mut settings.recent_custom_colors, color);
         }
@@ -55,6 +59,7 @@ fn apply_color_picker_result(
                 }
             }
             ColorPickerTarget::BackgroundSolid => settings.background_solid_color = original,
+            ColorPickerTarget::TaskbarStart => settings.taskbar_start_custom_color = original,
         },
     }
 }
@@ -71,6 +76,7 @@ impl SettingsWindowState {
                 }
             }
             ColorPickerTarget::BackgroundSolid => self.settings.background_solid_color,
+            ColorPickerTarget::TaskbarStart => self.settings.taskbar_start_custom_color,
         };
         self.color_picker = Some(ColorPickerSession {
             target,
@@ -109,6 +115,11 @@ impl SettingsWindowState {
                 }
             }
             ColorPickerTarget::BackgroundSolid => self.settings.background_solid_color = color,
+            ColorPickerTarget::TaskbarStart => {
+                self.settings.taskbar_start_color_mode =
+                    bicktop_core::TaskbarStartColorMode::Custom;
+                self.settings.taskbar_start_custom_color = color;
+            }
         }
     }
 

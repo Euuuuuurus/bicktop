@@ -23,11 +23,6 @@ pub(super) fn build_mode_and_summon(builder: &mut LayoutBuilder, settings: &Sett
         "使用 Win 键呼出",
         Some("单按 Windows 键时呼出或收起开始菜单模式"),
     );
-    builder.switch_row(
-        SettingsControlId::HotCornerSwitch,
-        "左下角热角呼出",
-        Some("点击屏幕左下角 2×2 像素热区快速呼出开始菜单（默认关闭）"),
-    );
     builder.end_group();
 
     builder.section("开始菜单快捷键");
@@ -45,6 +40,7 @@ pub(super) fn build_mode_and_summon(builder: &mut LayoutBuilder, settings: &Sett
     if !settings.start_fullscreen {
         builder.slider_row(SettingsControlId::StartWidthSlider, "窗口宽度");
         builder.slider_row(SettingsControlId::StartHeightSlider, "窗口高度");
+        builder.sub_gap();
         builder.section("停靠位置");
         for anchor in StartAnchor::ALL {
             builder.choice_row(SettingsControlId::StartAnchor(anchor), anchor.label());
@@ -53,7 +49,7 @@ pub(super) fn build_mode_and_summon(builder: &mut LayoutBuilder, settings: &Sett
     builder.end_group();
 }
 
-pub(super) fn build_motion_and_feedback(builder: &mut LayoutBuilder) {
+pub(super) fn build_motion(builder: &mut LayoutBuilder) {
     builder.section("动效偏好");
     builder.switch_row(
         SettingsControlId::ReduceMotionSwitch,
@@ -64,6 +60,12 @@ pub(super) fn build_motion_and_feedback(builder: &mut LayoutBuilder) {
     builder.slider_row(SettingsControlId::HoverRevealSlider, "悬停光效强度");
     builder.end_group();
 
+    builder.section("磁贴入场动画");
+    for mode in TileRevealMode::ALL {
+        builder.choice_row(SettingsControlId::TileRevealMode(mode), mode.label());
+    }
+    builder.end_group();
+
     builder.section("开始菜单动画");
     for animation in StartAnimation::ALL {
         builder.choice_row(
@@ -71,6 +73,7 @@ pub(super) fn build_motion_and_feedback(builder: &mut LayoutBuilder) {
             animation.label(),
         );
     }
+    builder.sub_gap();
     builder.right_button(SettingsControlId::PreviewAnimation, "预览动画");
     builder.end_group();
 }
@@ -82,5 +85,5 @@ pub(super) fn build_about(builder: &mut LayoutBuilder) {
     builder.end_group();
     builder.right_button(SettingsControlId::OpenConfigDir, "打开配置目录");
     builder.right_button(SettingsControlId::OpenLogsDir, "打开日志目录");
-    builder.right_button(SettingsControlId::Exit, "退出 Bicktop");
+    builder.right_button(SettingsControlId::OpenOnboarding, "重新打开初次配置与教程");
 }

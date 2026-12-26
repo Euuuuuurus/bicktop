@@ -41,38 +41,53 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::ModeAndSummon,
     },
     SettingsSearchItem {
+        title: "托管任务栏开始按钮（Win10 风格 / Win11 样式）",
+        keywords: "taskbar start button win10 win11 任务栏 开始按钮 托管 样式 配色",
+        page: SettingsPage::TaskbarHost,
+    },
+    SettingsSearchItem {
+        title: "任务栏背景外观（透明 / 亚克力）",
+        keywords: "taskbar transparent acrylic 任务栏 透明 亚克力",
+        page: SettingsPage::TaskbarHost,
+    },
+    SettingsSearchItem {
         title: "开始菜单全屏、窗口宽高与停靠位置",
         keywords: "fullscreen width height anchor 窗口 尺寸 停靠 全屏",
         page: SettingsPage::ModeAndSummon,
     },
     SettingsSearchItem {
-        title: "左下角热角点击呼出",
-        keywords: "hot corner 热角 左下角",
-        page: SettingsPage::ModeAndSummon,
+        title: "强调色与跟随系统强调色",
+        keywords: "theme color accent follow system 主题 强调色 颜色 系统",
+        page: SettingsPage::Theme,
     },
     SettingsSearchItem {
         title: "背景方案（自定义 / 亚克力 / 液态玻璃）",
-        keywords: "background effect acrylic liquid custom 亚克力 液态玻璃 背景 材质",
-        page: SettingsPage::BackdropAndMaterial,
+        keywords: "background effect acrylic liquid custom 亚克力 液态玻璃 背景 材质 主题",
+        page: SettingsPage::Theme,
     },
     SettingsSearchItem {
         title: "面板圆角、透明度与模糊强度",
         keywords: "radius transparency blur sigma 圆角 透明 模糊",
-        page: SettingsPage::BackdropAndMaterial,
+        page: SettingsPage::Theme,
     },
     SettingsSearchItem {
         title: "液态玻璃色调浓度与折射强度",
         keywords: "glass tint refraction 折射 色调 玻璃",
-        page: SettingsPage::BackdropAndMaterial,
+        page: SettingsPage::Theme,
     },
     SettingsSearchItem {
         title: "窗口边缘阴影",
         keywords: "shadow drop shadow 阴影 边缘",
-        page: SettingsPage::BackdropAndMaterial,
+        page: SettingsPage::Theme,
     },
     SettingsSearchItem {
         title: "磁贴缩放、间距与分组列宽",
         keywords: "tile scale gap group units 磁贴 缩放 间距 列宽 分组",
+        page: SettingsPage::TilesAndLayout,
+    },
+    SettingsSearchItem {
+        title: "图标整体缩放",
+        keywords: "icon scale size 图标 大小 缩放",
         page: SettingsPage::TilesAndLayout,
     },
     SettingsSearchItem {
@@ -81,8 +96,8 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::TilesAndLayout,
     },
     SettingsSearchItem {
-        title: "主题颜色与自动对比度",
-        keywords: "theme color accent contrast 主题 颜色 对比度",
+        title: "自动对比度",
+        keywords: "contrast 对比度",
         page: SettingsPage::TilesAndLayout,
     },
     SettingsSearchItem {
@@ -93,42 +108,47 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
     SettingsSearchItem {
         title: "减弱动效与全局动画速度",
         keywords: "reduce motion animation speed 动效 动画 速度",
-        page: SettingsPage::MotionAndFeedback,
+        page: SettingsPage::Motion,
+    },
+    SettingsSearchItem {
+        title: "磁贴入场动画（交错 / 简化）",
+        keywords: "tile reveal stagger simplified 交错 简化 入场 延迟",
+        page: SettingsPage::Motion,
     },
     SettingsSearchItem {
         title: "开始菜单动画与预览",
         keywords: "start animation slide fade scale spring 滑入 淡入 缩放 弹性 预览",
-        page: SettingsPage::MotionAndFeedback,
+        page: SettingsPage::Motion,
     },
     SettingsSearchItem {
         title: "悬停光效（Hover Reveal）强度",
         keywords: "hover reveal glow 悬停 光效",
-        page: SettingsPage::MotionAndFeedback,
+        page: SettingsPage::Motion,
     },
     SettingsSearchItem {
         title: "列表默认排序与降序",
         keywords: "list sort order 列表 排序 降序",
-        page: SettingsPage::ListAndData,
+        page: SettingsPage::ListView,
     },
     SettingsSearchItem {
         title: "同步桌面与开始菜单固定项",
         keywords: "sync desktop start pins 同步 桌面 开始菜单",
-        page: SettingsPage::ListAndData,
+        page: SettingsPage::ConfigAndSync,
     },
     SettingsSearchItem {
         title: "从当前用户开始菜单同步快捷方式",
         keywords: "start menu shortcut lnk url sync 开始菜单 快捷方式 同步",
-        page: SettingsPage::ListAndData,
+        page: SettingsPage::ConfigAndSync,
     },
     SettingsSearchItem {
         title: "配置文件存储位置（AppData / 程序当前目录便携模式）",
         keywords: "config storage portable appdata 目录 便携 配置",
-        page: SettingsPage::ListAndData,
+        page: SettingsPage::ConfigAndSync,
     },
     SettingsSearchItem {
         title: "导出 / 导入配置备份与恢复默认",
         keywords: "export import backup reset 导出 导入 备份 重置 恢复默认",
-        page: SettingsPage::ListAndData,
+        page: SettingsPage::ConfigAndSync,
     },
     SettingsSearchItem {
         title: "关于 Bicktop、配置目录与日志目录",
@@ -188,6 +208,9 @@ pub fn slider_edit_seed(settings: &Settings, id: SettingsControlId) -> String {
             )
         }
         SettingsControlId::TileScaleSlider => format!("{:.2}", settings.tile_scale),
+        SettingsControlId::IconScaleSlider => {
+            format!("{}", (settings.icon_scale * 100.0).round() as i32)
+        }
         SettingsControlId::TileGapSlider => format!("{}", settings.tile_gap_dip.round() as i32),
         SettingsControlId::GroupUnitsSlider => format!("{}", settings.group_units),
         SettingsControlId::GroupGapSlider => format!("{}", settings.group_gap_dip.round() as i32),
@@ -266,6 +289,13 @@ pub fn apply_slider_numeric_text(
         SettingsControlId::TileScaleSlider => {
             settings.tile_scale = val.clamp(TILE_SCALE_LIMITS.0, TILE_SCALE_LIMITS.1);
         }
+        SettingsControlId::IconScaleSlider => {
+            let frac = if val > 2.5 { val / 100.0 } else { val };
+            settings.icon_scale = frac.clamp(
+                bicktop_core::ICON_SCALE_LIMITS.0,
+                bicktop_core::ICON_SCALE_LIMITS.1,
+            );
+        }
         SettingsControlId::TileGapSlider => {
             settings.tile_gap_dip = val.clamp(TILE_GAP_LIMITS.0, TILE_GAP_LIMITS.1);
         }
@@ -325,6 +355,9 @@ pub fn reset_slider_to_default(settings: &mut Settings, id: SettingsControlId) -
             settings.wallpaper_brightness = DEFAULT_WALLPAPER_BRIGHTNESS;
         }
         SettingsControlId::TileScaleSlider => settings.tile_scale = DEFAULT_TILE_SCALE,
+        SettingsControlId::IconScaleSlider => {
+            settings.icon_scale = bicktop_core::DEFAULT_ICON_SCALE;
+        }
         SettingsControlId::TileGapSlider => settings.tile_gap_dip = DEFAULT_TILE_GAP_DIP,
         SettingsControlId::GroupUnitsSlider => settings.group_units = DEFAULT_GROUP_UNITS,
         SettingsControlId::GroupGapSlider => settings.group_gap_dip = DEFAULT_GROUP_GAP_DIP,
@@ -343,7 +376,8 @@ pub fn reset_slider_to_default(settings: &mut Settings, id: SettingsControlId) -
     true
 }
 
-/// Nudge a slider by `steps` (positive = up, negative = down) on mouse wheel hover.
+/// Nudge a slider by `steps` (positive = up, negative = down).
+#[cfg(test)]
 pub fn nudge_slider(settings: &mut Settings, id: SettingsControlId, steps: f32) -> bool {
     match id {
         SettingsControlId::StartWidthSlider => {
@@ -390,6 +424,12 @@ pub fn nudge_slider(settings: &mut Settings, id: SettingsControlId, steps: f32) 
         SettingsControlId::TileScaleSlider => {
             settings.tile_scale = (settings.tile_scale + steps * 0.05)
                 .clamp(TILE_SCALE_LIMITS.0, TILE_SCALE_LIMITS.1);
+        }
+        SettingsControlId::IconScaleSlider => {
+            settings.icon_scale = (settings.icon_scale + steps * 0.05).clamp(
+                bicktop_core::ICON_SCALE_LIMITS.0,
+                bicktop_core::ICON_SCALE_LIMITS.1,
+            );
         }
         SettingsControlId::TileGapSlider => {
             settings.tile_gap_dip =

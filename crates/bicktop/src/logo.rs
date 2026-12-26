@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINF
 /// Parametric sharp-square-corner `[x0, y0, x1, y1]` rectangles on a `span × span`
 /// pixel grid. Every single horizontal and vertical bar has the exact same integer
 /// thickness `t` (~9% of `span`), preventing 1px/2px quantization mismatch across DPIs.
-fn logo_rects_px(span: u32) -> (u32, [[u32; 4]; 12]) {
+pub(crate) fn logo_rects_px(span: u32) -> (u32, [[u32; 4]; 12]) {
     let t = if span < 16 {
         1
     } else {

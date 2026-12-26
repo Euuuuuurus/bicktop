@@ -52,15 +52,6 @@ pub(super) fn draw_mode_and_summon(
         pressed,
         accent_rgb,
     );
-    switch_ctrl(
-        draw,
-        layout,
-        SettingsControlId::HotCornerSwitch,
-        settings.hot_corner_enabled,
-        hovered,
-        pressed,
-        accent_rgb,
-    );
     for hotkey in bicktop_core::StartHotkey::ALL {
         choice(
             draw,
@@ -173,6 +164,19 @@ pub(super) fn draw_motion(
         accent_rgb,
         editing,
     );
+    for mode in bicktop_core::TileRevealMode::ALL {
+        choice(
+            draw,
+            text,
+            layout,
+            settings.tile_reveal_mode == mode,
+            SettingsControlId::TileRevealMode(mode),
+            mode.label(),
+            hovered,
+            pressed,
+            accent_rgb,
+        );
+    }
     for animation in bicktop_core::StartAnimation::ALL {
         choice(
             draw,
@@ -230,6 +234,18 @@ pub(super) fn draw_list(
         pressed,
         accent_rgb,
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_config_and_sync(
+    draw: &Drawing<'_>,
+    text: &TextRenderer,
+    layout: &SettingsLayout,
+    settings: &Settings,
+    accent_rgb: [u8; 3],
+    hovered: Option<SettingsControlId>,
+    pressed: Option<SettingsControlId>,
+) {
     button_ctrl(
         draw,
         text,
@@ -332,6 +348,98 @@ pub(super) fn draw_list(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_taskbar_host(
+    draw: &Drawing<'_>,
+    text: &TextRenderer,
+    layout: &SettingsLayout,
+    settings: &Settings,
+    accent_rgb: [u8; 3],
+    hovered: Option<SettingsControlId>,
+    pressed: Option<SettingsControlId>,
+) {
+    switch_ctrl(
+        draw,
+        layout,
+        SettingsControlId::TaskbarStartButtonSwitch,
+        settings.taskbar_start_button_enabled,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
+    for style in bicktop_core::TaskbarStartStyle::ALL {
+        choice(
+            draw,
+            text,
+            layout,
+            settings.taskbar_start_style == style,
+            SettingsControlId::TaskbarStartStyle(style),
+            style.label(),
+            hovered,
+            pressed,
+            accent_rgb,
+        );
+    }
+    if settings.taskbar_start_style.supports_custom_color() {
+        for mode in bicktop_core::TaskbarStartColorMode::ALL {
+            choice(
+                draw,
+                text,
+                layout,
+                settings.taskbar_start_color_mode == mode,
+                SettingsControlId::TaskbarStartColorMode(mode),
+                mode.label(),
+                hovered,
+                pressed,
+                accent_rgb,
+            );
+        }
+        if settings.taskbar_start_color_mode == bicktop_core::TaskbarStartColorMode::Custom {
+            let selected = settings.taskbar_start_custom_color.channels();
+            for (index, preset) in bicktop_core::SETTINGS_THEME_COLOR_PRESETS
+                .iter()
+                .enumerate()
+            {
+                let id = SettingsControlId::TaskbarStartSwatch(index);
+                if let Some(rect) = layout.control(id) {
+                    let outline = if *preset == selected {
+                        white(0.95)
+                    } else if hovered == Some(id) {
+                        white(0.65)
+                    } else {
+                        white(0.20)
+                    };
+                    draw.rounded(rect, 4.0, rgba(*preset, 1.0), Some(outline));
+                }
+            }
+            button_ctrl(
+                draw,
+                text,
+                layout,
+                SettingsControlId::CustomColor(ColorPickerTarget::TaskbarStart),
+                "自定义颜色...",
+                false,
+                hovered,
+                pressed,
+                accent_rgb,
+            );
+        }
+    }
+    for appearance in bicktop_core::TaskbarAppearance::ALL {
+        choice(
+            draw,
+            text,
+            layout,
+            settings.taskbar_appearance == appearance,
+            SettingsControlId::TaskbarAppearance(appearance),
+            appearance.label(),
+            hovered,
+            pressed,
+            accent_rgb,
+        );
+    }
+}
+
 pub(super) fn draw_about(
     draw: &Drawing<'_>,
     text: &TextRenderer,
@@ -366,8 +474,8 @@ pub(super) fn draw_about(
         draw,
         text,
         layout,
-        SettingsControlId::Exit,
-        "退出 Bicktop",
+        SettingsControlId::OpenOnboarding,
+        "重新打开初次配置与教程",
         false,
         hovered,
         pressed,

@@ -69,16 +69,9 @@ impl<'a> Painter<'a> {
             .then(|| grid.grouped_layout(display_board));
         let from_layout = from_layout_owned.as_ref().unwrap_or(&base_layout);
         let layout = target_layout_owned.as_ref().unwrap_or(&base_layout);
-        let reorder_progress = active_drag.map_or_else(
-            || {
-                if active_group_drag.is_some() {
-                    0.0
-                } else {
-                    1.0
-                }
-            },
-            |drag| Easing::Standard.apply_clamped(drag.reorder_progress()),
-        );
+        let reorder_progress = active_drag.map_or(1.0, |drag| {
+            Easing::Standard.apply_clamped(drag.reorder_progress())
+        });
         let from_rects = grouped_rects_by_tile_id(from_board, from_layout);
         let from_headers: HashMap<&str, GridRect> = from_layout
             .groups
@@ -409,22 +402,35 @@ impl<'a> Painter<'a> {
 
         if draw_result.is_ok()
             && let Some(drag) = active_group_drag
-            && let Some(target) = drag.target.as_ref()
             && let Some(group) = layout
                 .groups
                 .iter()
-                .find(|group| group.group_id == target.group_id)
+                .find(|group| group.group_id == drag.source_group_id)
         {
-            let y = if target.after {
+            let band_bottom = if group.collapsed {
+                group.header_rect.y + group.header_rect.height
+            } else {
                 group
                     .content_bottom
                     .max(group.header_rect.y + group.header_rect.height)
-            } else {
-                group.header_rect.y
             };
+            let landing_grid = GridRect {
+                x: group.header_rect.x,
+                y: group.header_rect.y,
+                width: group.header_rect.width,
+                height: (band_bottom - group.header_rect.y).max(group.header_rect.height),
+            };
+            let landing_px = grid_rect_to_window(grid, landing_grid, model.scroll);
+            self.round_rect(
+                landing_px,
+                self.px(6.0),
+                fade(self.accent, 0.12),
+                fade(self.accent, 0.90),
+                self.px(2.0).max(1.5),
+            );
             let bar_grid = GridRect {
                 x: group.header_rect.x,
-                y,
+                y: group.header_rect.y,
                 width: group.header_rect.width,
                 height: 0.0,
             };
@@ -436,8 +442,8 @@ impl<'a> Painter<'a> {
         {
             let pointer_x = grid.grid_left + drag.pointer_viewport_dip.0 * grid.scale;
             let pointer_y = grid.grid_top + drag.pointer_viewport_dip.1 * grid.scale;
-            let half_width = self.px(72.0);
-            let half_height = self.px(15.0);
+            let half_width = self.px(88.0);
+            let half_height = self.px(16.0);
             let overlay = rect(
                 pointer_x - half_width,
                 pointer_y - half_height,
@@ -451,6 +457,12 @@ impl<'a> Painter<'a> {
                 .map(|group| group.title.as_str())
                 .filter(|title| !title.is_empty())
                 .unwrap_or("命名组");
+            let count = current_board
+                .tiles
+                .iter()
+                .filter(|tile| tile.group == drag.source_group_id)
+                .count();
+            let badge = format!("{title} · {count} 项");
             self.round_rect(
                 overlay,
                 self.px(4.0),
@@ -458,7 +470,29 @@ impl<'a> Painter<'a> {
                 fade(self.accent, 0.92),
                 self.px(1.5).max(1.0),
             );
-            draw_result = self.text_center(title, SMALL_BOLD, TEXT_PRIMARY, overlay);
+            draw_result = self.text_center(&badge, SMALL_BOLD, TEXT_PRIMARY, overlay);
+        }
+
+        if draw_result.is_ok()
+            && let Some(marquee) = model.active_marquee
+            && (marquee.width > 1.0 || marquee.height > 1.0)
+        {
+            let raw = grid_rect_to_window(grid, marquee, model.scroll);
+            let snapped = rect(
+                raw.left.floor() + 0.5,
+                raw.top.floor() + 0.5,
+                raw.right.floor() - 0.5,
+                raw.bottom.floor() - 0.5,
+            );
+            if snapped.right > snapped.left && snapped.bottom > snapped.top {
+                self.round_rect(
+                    snapped,
+                    0.0,
+                    fade(self.accent, 0.09),
+                    fade(self.accent, 0.68),
+                    1.0,
+                );
+            }
         }
 
         if draw_result.is_ok()

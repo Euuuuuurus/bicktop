@@ -409,6 +409,64 @@ pub fn launch_windows_start_search() {
     let _ = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
+/// Opens the native Windows Power User menu (`Win+X`) for right-clicking the
+/// hosted taskbar Start button. Carries `INJECTED_MARKER` so our hook lets it pass.
+pub fn launch_windows_win_x() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_X;
+    let inputs = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_LWIN,
+                    wScan: 0,
+                    dwFlags: Default::default(),
+                    time: 0,
+                    dwExtraInfo: INJECTED_MARKER,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_X,
+                    wScan: 0,
+                    dwFlags: Default::default(),
+                    time: 0,
+                    dwExtraInfo: INJECTED_MARKER,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_X,
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: INJECTED_MARKER,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_LWIN,
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: INJECTED_MARKER,
+                },
+            },
+        },
+    ];
+    // SAFETY: All four INPUT structs are fully initialized for SendInput.
+    let _ = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

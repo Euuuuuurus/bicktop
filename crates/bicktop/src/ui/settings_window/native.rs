@@ -224,7 +224,7 @@ pub fn open_or_activate(
     settings: Settings,
     store: SettingsStore,
 ) -> Result<(), String> {
-    open_or_activate_for_page(parent, settings, store, SettingsPage::BackdropAndMaterial)
+    open_or_activate_for_page(parent, settings, store, SettingsPage::Theme)
 }
 
 fn open_or_activate_for_page(
@@ -695,15 +695,6 @@ unsafe extern "system" fn settings_window_proc(
                     y: ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32,
                 };
                 let _ = unsafe { ScreenToClient(hwnd, &mut point) };
-                if let Some(slider) = state.slider_value_at(point.x, point.y).or_else(|| {
-                    state
-                        .control_at(point.x, point.y)
-                        .filter(|id| id.is_slider())
-                }) {
-                    let _ = state.nudge_hovered_slider(slider, delta);
-                    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
-                    return LRESULT(0);
-                }
                 if point.x < (SETTINGS_NAV_WIDTH_DIP * state.metrics().map_or(1.0, |m| m.2)) as i32
                 {
                     return LRESULT(0);

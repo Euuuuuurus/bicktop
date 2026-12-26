@@ -2,12 +2,14 @@ use bicktop_core::{
     BackgroundEffect, BackgroundFit, BackgroundSource, LIST_SORT_MODES, ListSortMode, RunMode,
     SETTINGS_BACKGROUND_COLOR_PRESETS, SETTINGS_COLOR_SWATCH_DIP, SETTINGS_NAV_WIDTH_DIP,
     SETTINGS_SWITCH_HEIGHT_DIP, SETTINGS_SWITCH_WIDTH_DIP, SETTINGS_THEME_COLOR_PRESETS,
-    SETTINGS_TINT_COLOR_PRESETS, Settings, StartAnchor, StartAnimation, StartHotkey, TileSize,
+    SETTINGS_TINT_COLOR_PRESETS, Settings, StartAnchor, StartAnimation, StartHotkey,
+    TaskbarAppearance, TaskbarStartColorMode, TaskbarStartStyle, TileRevealMode, TileSize,
     WindowShadowLevel,
 };
 
 const PAGE_MARGIN_DIP: f32 = 32.0;
 const GROUP_GAP_DIP: f32 = 24.0;
+const SUBSECTION_GAP_DIP: f32 = 12.0;
 const ROW_GAP_DIP: f32 = 8.0;
 const ROW_HEIGHT_DIP: f32 = 48.0;
 const CONTROL_HEIGHT_DIP: f32 = 40.0;
@@ -26,31 +28,37 @@ const CONTENT_START_DIP: f32 = 96.0;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettingsPage {
     ModeAndSummon,
-    BackdropAndMaterial,
+    Theme,
     TilesAndLayout,
-    MotionAndFeedback,
-    ListAndData,
+    Motion,
+    ListView,
+    ConfigAndSync,
+    TaskbarHost,
     About,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::ModeAndSummon,
-        Self::BackdropAndMaterial,
+        Self::Theme,
         Self::TilesAndLayout,
-        Self::MotionAndFeedback,
-        Self::ListAndData,
+        Self::Motion,
+        Self::ListView,
+        Self::ConfigAndSync,
+        Self::TaskbarHost,
         Self::About,
     ];
 
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::ModeAndSummon => "模式与呼出",
-            Self::BackdropAndMaterial => "背景与材质",
-            Self::TilesAndLayout => "磁贴与布局",
-            Self::MotionAndFeedback => "动效与反馈",
-            Self::ListAndData => "列表与数据",
+            Self::ModeAndSummon => "基本设置",
+            Self::Theme => "主题",
+            Self::TilesAndLayout => "磁贴",
+            Self::Motion => "动效",
+            Self::ListView => "列表视图",
+            Self::ConfigAndSync => "配置与同步",
+            Self::TaskbarHost => "任务栏托管",
             Self::About => "关于",
         }
     }
@@ -58,16 +66,24 @@ impl SettingsPage {
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.to_ascii_lowercase().as_str() {
-            "mode" | "general" | "常规" | "模式与呼出" => Some(Self::ModeAndSummon),
-            "backdrop"
+            "mode" | "general" | "常规" | "模式与呼出" | "基本设置" => {
+                Some(Self::ModeAndSummon)
+            }
+            "theme"
+            | "backdrop"
             | "appearance"
             | "appearance-background"
             | "外观"
             | "外观与背景"
-            | "背景与材质" => Some(Self::BackdropAndMaterial),
+            | "背景与材质"
+            | "主题" => Some(Self::Theme),
             "tiles" | "磁贴" | "磁贴与布局" => Some(Self::TilesAndLayout),
-            "motion" | "动效" | "动效与反馈" => Some(Self::MotionAndFeedback),
-            "list" | "list-view" | "列表视图" | "列表与数据" => Some(Self::ListAndData),
+            "motion" | "动效" | "动效与反馈" => Some(Self::Motion),
+            "list" | "list-view" | "列表视图" | "列表与数据" => Some(Self::ListView),
+            "config" | "sync" | "data" | "配置与同步" | "配置" | "同步" => {
+                Some(Self::ConfigAndSync)
+            }
+            "taskbar" | "taskbar-host" | "任务栏" | "任务栏托管" => Some(Self::TaskbarHost),
             "about" | "关于" => Some(Self::About),
             _ => None,
         }
@@ -77,10 +93,12 @@ impl SettingsPage {
     pub const fn slug(self) -> &'static str {
         match self {
             Self::ModeAndSummon => "mode",
-            Self::BackdropAndMaterial => "backdrop",
+            Self::Theme => "theme",
             Self::TilesAndLayout => "tiles",
-            Self::MotionAndFeedback => "motion",
-            Self::ListAndData => "list",
+            Self::Motion => "motion",
+            Self::ListView => "list",
+            Self::ConfigAndSync => "config",
+            Self::TaskbarHost => "taskbar",
             Self::About => "about",
         }
     }
@@ -134,6 +152,7 @@ pub enum ColorPickerTarget {
     Theme,
     Tint,
     BackgroundSolid,
+    TaskbarStart,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -170,6 +189,7 @@ pub enum SettingsControlId {
     ImportBackup,
     ResetDefaults,
     TileScaleSlider,
+    IconScaleSlider,
     TileGapSlider,
     GroupUnitsSlider,
     GroupGapSlider,
@@ -184,7 +204,12 @@ pub enum SettingsControlId {
     LaunchOnStartupSwitch,
     ContextMenuSwitch,
     StartWinKeySwitch,
-    HotCornerSwitch,
+    TaskbarStartButtonSwitch,
+    TaskbarStartStyle(TaskbarStartStyle),
+    TaskbarStartColorMode(TaskbarStartColorMode),
+    TaskbarStartSwatch(usize),
+    TaskbarAppearance(TaskbarAppearance),
+    TileRevealMode(TileRevealMode),
     StartHotkey(StartHotkey),
     StartFullscreenSwitch,
     StartWidthSlider,
@@ -194,6 +219,8 @@ pub enum SettingsControlId {
     PreviewAnimation,
     OpenConfigDir,
     OpenLogsDir,
+    OpenOnboarding,
+    ToggleTrayIcon,
     Exit,
 }
 
@@ -212,6 +239,7 @@ impl SettingsControlId {
                 | Self::RefractionSlider
                 | Self::BrightnessSlider
                 | Self::TileScaleSlider
+                | Self::IconScaleSlider
                 | Self::TileGapSlider
                 | Self::GroupUnitsSlider
                 | Self::GroupGapSlider
@@ -386,19 +414,30 @@ fn compute_layout(
 
     builder.push_control(
         SettingsControlId::SearchBox,
-        DipRect::new(16.0, 16.0, SETTINGS_NAV_WIDTH_DIP - 32.0, 36.0),
+        DipRect::new(16.0, 14.0, SETTINGS_NAV_WIDTH_DIP - 32.0, 34.0),
     );
     for (index, item) in SettingsPage::ALL.into_iter().enumerate() {
         builder.push_control(
             SettingsControlId::Nav(item),
             DipRect::new(
                 0.0,
-                68.0 + index as f32 * 50.0,
+                58.0 + index as f32 * 38.0,
                 SETTINGS_NAV_WIDTH_DIP,
-                44.0,
+                34.0,
             ),
         );
     }
+    let nav_bottom_floor = 58.0 + SettingsPage::ALL.len() as f32 * 38.0 + 10.0;
+    let tray_y = (height_dip - 84.0).max(nav_bottom_floor);
+    let exit_y = tray_y + 38.0;
+    builder.push_control(
+        SettingsControlId::ToggleTrayIcon,
+        DipRect::new(16.0, tray_y, SETTINGS_NAV_WIDTH_DIP - 32.0, 32.0),
+    );
+    builder.push_control(
+        SettingsControlId::Exit,
+        DipRect::new(16.0, exit_y, SETTINGS_NAV_WIDTH_DIP - 32.0, 32.0),
+    );
 
     if !search_query.trim().is_empty() {
         let matches = super::search::search_settings(search_query);
@@ -414,10 +453,12 @@ fn compute_layout(
     } else {
         match page {
             SettingsPage::ModeAndSummon => general::build_mode_and_summon(&mut builder, settings),
-            SettingsPage::BackdropAndMaterial => pages::build_backdrop(&mut builder, settings),
+            SettingsPage::Theme => pages::build_theme(&mut builder, settings),
             SettingsPage::TilesAndLayout => pages::build_tiles(&mut builder),
-            SettingsPage::MotionAndFeedback => general::build_motion_and_feedback(&mut builder),
-            SettingsPage::ListAndData => pages::build_list(&mut builder),
+            SettingsPage::Motion => general::build_motion(&mut builder),
+            SettingsPage::ListView => pages::build_list(&mut builder),
+            SettingsPage::ConfigAndSync => pages::build_config_and_sync(&mut builder),
+            SettingsPage::TaskbarHost => pages::build_taskbar_host(&mut builder, settings),
             SettingsPage::About => general::build_about(&mut builder),
         }
     }
@@ -440,7 +481,10 @@ fn compute_layout(
     for control in &mut layout.controls {
         if !matches!(
             control.id,
-            SettingsControlId::Nav(_) | SettingsControlId::SearchBox
+            SettingsControlId::Nav(_)
+                | SettingsControlId::SearchBox
+                | SettingsControlId::ToggleTrayIcon
+                | SettingsControlId::Exit
         ) {
             control.rect.y -= scroll_dip;
         }
@@ -498,6 +542,10 @@ impl LayoutBuilder {
         self.y += GROUP_GAP_DIP;
     }
 
+    fn sub_gap(&mut self) {
+        self.y += SUBSECTION_GAP_DIP;
+    }
+
     fn body(&mut self, text: &'static str) {
         self.push_text(
             text,
@@ -539,38 +587,49 @@ impl LayoutBuilder {
         description: Option<&'static str>,
     ) {
         let text_width = (self.content_width - SETTINGS_SWITCH_WIDTH_DIP - 16.0).max(80.0);
-        self.push_text(
-            label,
-            DipRect::new(self.x, self.y, text_width, LABEL_HEIGHT_DIP),
-            SettingsTextStyle::Label,
-        );
         if let Some(description) = description {
+            self.push_text(
+                label,
+                DipRect::new(self.x, self.y, text_width, LABEL_HEIGHT_DIP),
+                SettingsTextStyle::Label,
+            );
             self.push_text(
                 description,
                 DipRect::new(
                     self.x,
-                    self.y + LABEL_HEIGHT_DIP + DESCRIPTION_GAP_DIP,
+                    self.y + LABEL_HEIGHT_DIP + 2.0,
                     text_width,
                     DESCRIPTION_HEIGHT_DIP,
                 ),
                 SettingsTextStyle::Description,
             );
-        }
-        let control_y = self.y + 8.0;
-        self.push_control(
-            id,
-            DipRect::new(
-                self.right - SETTINGS_SWITCH_WIDTH_DIP,
-                control_y,
-                SETTINGS_SWITCH_WIDTH_DIP,
-                SETTINGS_SWITCH_HEIGHT_DIP,
-            ),
-        );
-        self.y += if description.is_some() {
-            56.0
+            self.push_control(
+                id,
+                DipRect::new(
+                    self.right - SETTINGS_SWITCH_WIDTH_DIP,
+                    self.y + 12.0,
+                    SETTINGS_SWITCH_WIDTH_DIP,
+                    SETTINGS_SWITCH_HEIGHT_DIP,
+                ),
+            );
+            self.y += 56.0;
         } else {
-            ROW_HEIGHT_DIP
-        };
+            self.push_text(
+                label,
+                DipRect::new(self.x, self.y + 12.0, text_width, LABEL_HEIGHT_DIP),
+                SettingsTextStyle::Label,
+            );
+            self.push_control(
+                id,
+                DipRect::new(
+                    self.right - SETTINGS_SWITCH_WIDTH_DIP,
+                    self.y + 12.0,
+                    SETTINGS_SWITCH_WIDTH_DIP,
+                    SETTINGS_SWITCH_HEIGHT_DIP,
+                ),
+            );
+            self.y += 44.0;
+        }
     }
 
     fn choice_row(&mut self, id: SettingsControlId, _label: &'static str) {
@@ -644,6 +703,45 @@ impl LayoutBuilder {
         );
         self.y += CONTROL_HEIGHT_DIP;
     }
+
+    fn taskbar_start_swatch_grid(&mut self, count: usize) {
+        let columns = (((self.content_width + ROW_GAP_DIP)
+            / (SETTINGS_COLOR_SWATCH_DIP + ROW_GAP_DIP))
+            .floor() as usize)
+            .clamp(1, 8);
+        let grid_width = columns as f32 * SETTINGS_COLOR_SWATCH_DIP
+            + columns.saturating_sub(1) as f32 * ROW_GAP_DIP;
+        let grid_x = self.right - grid_width;
+        for index in 0..count {
+            let row = index / columns;
+            let column = index % columns;
+            self.push_control(
+                SettingsControlId::TaskbarStartSwatch(index),
+                DipRect::new(
+                    grid_x + column as f32 * (SETTINGS_COLOR_SWATCH_DIP + ROW_GAP_DIP),
+                    self.y + row as f32 * (SETTINGS_COLOR_SWATCH_DIP + ROW_GAP_DIP),
+                    SETTINGS_COLOR_SWATCH_DIP,
+                    SETTINGS_COLOR_SWATCH_DIP,
+                ),
+            );
+        }
+        let rows = count.div_ceil(columns);
+        self.y +=
+            rows as f32 * SETTINGS_COLOR_SWATCH_DIP + rows.saturating_sub(1) as f32 * ROW_GAP_DIP;
+        self.y += ROW_GAP_DIP;
+        let custom_width = 168.0_f32.min(self.content_width);
+        self.push_control(
+            SettingsControlId::CustomColor(ColorPickerTarget::TaskbarStart),
+            DipRect::new(
+                self.right - custom_width,
+                self.y,
+                custom_width,
+                CONTROL_HEIGHT_DIP,
+            ),
+        );
+        self.y += CONTROL_HEIGHT_DIP;
+    }
+
     fn swatch_grid(&mut self, tint: bool, count: usize) {
         let columns = (((self.content_width + ROW_GAP_DIP)
             / (SETTINGS_COLOR_SWATCH_DIP + ROW_GAP_DIP))

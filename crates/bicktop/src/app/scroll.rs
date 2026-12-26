@@ -141,7 +141,7 @@ impl App {
             .collect();
         let scale = self.animation_scale();
         self.tile_reveal = if replay_reveal {
-            TileRevealState::new(&tile_ids, scale)
+            TileRevealState::new_with_mode(&tile_ids, scale, self.settings.tile_reveal_mode)
         } else {
             TileRevealState::finished(&tile_ids, scale)
         };

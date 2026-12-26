@@ -91,14 +91,19 @@ impl App {
         };
         let scale = self.geometry().scale.max(0.1);
         let point_dip = (x as f32 / scale, y as f32 / scale);
+        let submenu_rect = self
+            .context_menu_geometry()
+            .and_then(|geom| geom.submenu.map(|s| s.rect));
         let Some(state) = self.context_menu.as_mut() else {
             return false;
         };
+        let prev_dip = state.last_pointer_dip.replace(point_dip);
         if matches!(
             hit,
             ContextMenuHit::SubmenuRow(_) | ContextMenuHit::SubmenuInside
         ) {
             state.pending_hover = None;
+            state.submenu_leave_started_at = None;
             return match hit {
                 ContextMenuHit::SubmenuRow(index) => state.model.hover_submenu(Some(index)),
                 ContextMenuHit::SubmenuInside => state.model.hover_submenu(None),
@@ -106,14 +111,6 @@ impl App {
             };
         }
         let open = state.model.open_submenu();
-        if open.is_some()
-            && state
-                .safe_triangle
-                .is_some_and(|triangle| triangle.contains(point_dip))
-        {
-            state.pending_hover = None;
-            return false;
-        }
         let desired_root = match hit {
             ContextMenuHit::RootRow(index) => Some(index).filter(|candidate| {
                 state
@@ -127,25 +124,57 @@ impl App {
             | ContextMenuHit::SubmenuInside
             | ContextMenuHit::Outside => None,
         };
-        if open.is_some() {
-            if desired_root == open {
+        if let Some(open_index) = open {
+            if desired_root == Some(open_index) {
                 state.pending_hover = None;
+                state.submenu_leave_started_at = None;
                 return false;
             }
-            if state
-                .pending_hover
-                .as_ref()
-                .is_some_and(|pending| pending.next_root == desired_root)
-            {
-                return false;
-            }
-            let delay = u64::from(system_menu_show_delay_ms());
-            state.pending_hover = Some(PendingContextHover {
-                next_root: desired_root,
-                point_dip,
-                due: now + std::time::Duration::from_millis(delay),
+            let moving_toward_submenu = prev_dip.is_some_and(|prev| {
+                let dx = point_dip.0 - prev.0;
+                let dy = point_dip.1 - prev.1;
+                submenu_rect.is_some_and(|sub| {
+                    let sub_center = sub.x + sub.width * 0.5;
+                    let toward = if sub_center >= prev.0 {
+                        dx >= 0.0
+                    } else {
+                        dx <= 0.0
+                    };
+                    toward && dx.abs() > 0.05 && dy.abs() <= dx.abs() * 1.4
+                })
             });
-            return true;
+            let started = *state.submenu_leave_started_at.get_or_insert(now);
+            let within_grace =
+                now.saturating_duration_since(started) <= std::time::Duration::from_millis(220);
+            if state
+                .safe_triangle
+                .is_some_and(|triangle| triangle.contains(point_dip))
+                && moving_toward_submenu
+                && within_grace
+            {
+                let delay = u64::from(system_menu_show_delay_ms().min(140));
+                state.pending_hover = Some(PendingContextHover {
+                    next_root: desired_root,
+                    point_dip,
+                    due: now + std::time::Duration::from_millis(delay),
+                });
+                return false;
+            }
+            // Immediately close the old submenu and highlight the newly hovered root item.
+            state.pending_hover = None;
+            state.safe_triangle = None;
+            state.submenu_leave_started_at = None;
+            let changed = state.model.hover_root(desired_root);
+            if state.model.open_submenu().is_some() {
+                let geometry = state.model.geometry(
+                    state.anchor_dip.0,
+                    state.anchor_dip.1,
+                    self.width as f32 / scale,
+                    self.height as f32 / scale,
+                );
+                state.safe_triangle = submenu_safe_triangle(&geometry, point_dip);
+            }
+            return changed;
         }
 
         let previous_open = state.model.open_submenu();
@@ -164,8 +193,10 @@ impl App {
                 self.height as f32 / scale,
             );
             state.safe_triangle = submenu_safe_triangle(&geometry, point_dip);
+            state.submenu_leave_started_at = None;
         } else if state.model.open_submenu().is_none() {
             state.safe_triangle = None;
+            state.submenu_leave_started_at = None;
         }
         changed
     }
@@ -423,6 +454,8 @@ impl App {
             target,
             pending_hover: None,
             safe_triangle: None,
+            last_pointer_dip: None,
+            submenu_leave_started_at: None,
             age_ms: 0,
         });
         self.hovered = None;
@@ -547,6 +580,12 @@ impl App {
             MenuCommand::SetColor(color) => {
                 self.push_undo_snapshot();
                 let _ = self.set_selected_color(color);
+            }
+            MenuCommand::OpenTileColorPicker => {
+                self.open_tile_color_dialog(primary);
+            }
+            MenuCommand::OpenTileIconAdjust => {
+                self.open_tile_icon_dialog(primary);
             }
             MenuCommand::ChooseCustomIcon => {
                 let _ = self.choose_custom_icon_for_tile(primary);

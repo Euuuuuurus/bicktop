@@ -6,7 +6,6 @@ mod ui;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use bicktop_core::{BackgroundEffect, RunMode};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     COLOR_BTNFACE, CreateFontW, DeleteObject, FONT_CHARSET, FONT_CLIP_PRECISION,
@@ -40,11 +39,6 @@ const IDC_CFG_PORTABLE: usize = 202;
 const IDC_CFG_CUSTOM: usize = 203;
 const IDC_CFG_EDIT: usize = 204;
 const IDC_CFG_BROWSE: usize = 205;
-const IDC_MODE_START: usize = 301;
-const IDC_MODE_DESKTOP: usize = 302;
-const IDC_EFF_ACRYLIC: usize = 401;
-const IDC_EFF_LIQUID: usize = 402;
-const IDC_EFF_CUSTOM: usize = 403;
 const IDC_CHK_CONTEXT_MENU: usize = 501;
 const IDC_CHK_STARTUP: usize = 502;
 const IDC_CHK_SHORTCUT: usize = 503;
@@ -60,11 +54,6 @@ struct Controls {
     cfg_custom: HWND,
     cfg_edit: HWND,
     cfg_browse: HWND,
-    mode_start: HWND,
-    mode_desktop: HWND,
-    eff_acrylic: HWND,
-    eff_liquid: HWND,
-    eff_custom: HWND,
     chk_context_menu: HWND,
     chk_startup: HWND,
     chk_shortcut: HWND,
@@ -144,7 +133,7 @@ fn run_installer_gui() -> Result<(), String> {
 
     let dpi = unsafe { GetDpiForSystem() }.max(96);
     let s = |v: i32| ((v as f32 * dpi as f32) / 96.0).round() as i32;
-    let (win_w, win_h) = (s(560), s(590));
+    let (win_w, win_h) = (s(560), s(498));
     let pos_x = ((unsafe { GetSystemMetrics(SM_CXSCREEN) } - win_w) / 2).max(0);
     let pos_y = ((unsafe { GetSystemMetrics(SM_CYSCREEN) } - win_h) / 2).max(0);
 
@@ -315,71 +304,12 @@ fn build_controls(
     );
     set_checked(cfg_appdata, true);
 
-    mk(
-        button_c,
-        "默认运行模式",
-        group_st,
-        (18, 278, 248, 82),
-        0,
-        font,
-    );
-    let mode_start = mk(
-        button_c,
-        "开始菜单模式（Start，推荐）",
-        WS_GROUP | radio_st,
-        (32, 304, 220, 22),
-        IDC_MODE_START,
-        font,
-    );
-    let mode_desktop = mk(
-        button_c,
-        "桌面接管模式（Desktop）",
-        radio_st,
-        (32, 330, 220, 22),
-        IDC_MODE_DESKTOP,
-        font,
-    );
-    set_checked(mode_start, true);
-
-    mk(
-        button_c,
-        "默认背景效果",
-        group_st,
-        (278, 278, 248, 82),
-        0,
-        font,
-    );
-    let eff_acrylic = mk(
-        button_c,
-        "亚克力（Acrylic）",
-        WS_GROUP | radio_st,
-        (292, 300, 140, 20),
-        IDC_EFF_ACRYLIC,
-        font,
-    );
-    let eff_liquid = mk(
-        button_c,
-        "液态玻璃（Liquid）",
-        radio_st,
-        (292, 320, 150, 20),
-        IDC_EFF_LIQUID,
-        font,
-    );
-    let eff_custom = mk(
-        button_c,
-        "自定义背景（Custom）",
-        radio_st,
-        (292, 340, 180, 18),
-        IDC_EFF_CUSTOM,
-        font,
-    );
-    set_checked(eff_acrylic, true);
-
+    // Integration options (run mode and appearance are configured on first launch inside Bicktop)
     mk(
         button_c,
         "系统集成与启动选项",
         group_st,
-        (18, 370, 508, 118),
+        (18, 278, 508, 118),
         0,
         font,
     );
@@ -387,7 +317,7 @@ fn build_controls(
         button_c,
         "添加文件/文件夹右键菜单「添加至 Bicktop」（可在设置中随时开关）",
         check_st,
-        (32, 396, 476, 22),
+        (32, 304, 476, 22),
         IDC_CHK_CONTEXT_MENU,
         font,
     );
@@ -395,7 +325,7 @@ fn build_controls(
         button_c,
         "开机自动启动 Bicktop",
         check_st,
-        (32, 420, 476, 22),
+        (32, 328, 476, 22),
         IDC_CHK_STARTUP,
         font,
     );
@@ -403,7 +333,7 @@ fn build_controls(
         button_c,
         "创建开始菜单快捷方式",
         check_st,
-        (32, 444, 230, 22),
+        (32, 352, 230, 22),
         IDC_CHK_SHORTCUT,
         font,
     );
@@ -411,7 +341,7 @@ fn build_controls(
         button_c,
         "安装完成后立即启动 Bicktop",
         check_st,
-        (278, 444, 230, 22),
+        (278, 352, 230, 22),
         IDC_CHK_LAUNCH,
         font,
     );
@@ -422,9 +352,9 @@ fn build_controls(
 
     let status = mk(
         static_c,
-        "就绪：确认以上选项后点击「开始安装」",
+        "首次启动时将打开配置与手势教程向导",
         WINDOW_STYLE(0),
-        (20, 502, 308, 24),
+        (20, 412, 308, 24),
         IDC_STATUS,
         font,
     );
@@ -432,7 +362,7 @@ fn build_controls(
         button_c,
         "开始安装",
         WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
-        (336, 498, 92, 32),
+        (336, 408, 92, 32),
         IDC_BTN_INSTALL,
         font,
     );
@@ -440,7 +370,7 @@ fn build_controls(
         button_c,
         "取消",
         btn_st,
-        (436, 498, 90, 32),
+        (436, 408, 90, 32),
         IDC_BTN_CANCEL,
         font,
     );
@@ -452,11 +382,6 @@ fn build_controls(
         cfg_custom,
         cfg_edit,
         cfg_browse,
-        mode_start,
-        mode_desktop,
-        eff_acrylic,
-        eff_liquid,
-        eff_custom,
         chk_context_menu,
         chk_startup,
         chk_shortcut,
@@ -492,8 +417,7 @@ unsafe extern "system" fn window_proc(
                             set_text(controls.cfg_edit, &dir.to_string_lossy());
                         }
                     }
-                    IDC_CFG_APPDATA | IDC_CFG_PORTABLE | IDC_CFG_CUSTOM | IDC_MODE_START
-                    | IDC_MODE_DESKTOP => {
+                    IDC_CFG_APPDATA | IDC_CFG_PORTABLE | IDC_CFG_CUSTOM => {
                         update_control_states(controls);
                     }
                     IDC_BTN_INSTALL => {
@@ -561,17 +485,6 @@ fn update_control_states(controls: &Controls) {
         let _ = EnableWindow(controls.cfg_edit, custom_cfg);
         let _ = EnableWindow(controls.cfg_browse, custom_cfg);
     }
-    let start_mode = is_checked(controls.mode_start);
-    if !start_mode {
-        set_checked(controls.eff_acrylic, false);
-        set_checked(controls.eff_liquid, false);
-        set_checked(controls.eff_custom, true);
-    }
-    unsafe {
-        let _ = EnableWindow(controls.eff_acrylic, start_mode);
-        let _ = EnableWindow(controls.eff_liquid, start_mode);
-        let _ = EnableWindow(controls.eff_custom, start_mode);
-    }
 }
 
 fn collect_options(controls: &Controls) -> InstallOptions {
@@ -582,26 +495,10 @@ fn collect_options(controls: &Controls) -> InstallOptions {
     } else {
         ConfigMode::AppData
     };
-    let run_mode = if is_checked(controls.mode_desktop) {
-        RunMode::Desktop
-    } else {
-        RunMode::Start
-    };
-    let background_effect = if run_mode == RunMode::Desktop {
-        BackgroundEffect::Custom
-    } else if is_checked(controls.eff_liquid) {
-        BackgroundEffect::Liquid
-    } else if is_checked(controls.eff_custom) {
-        BackgroundEffect::Custom
-    } else {
-        BackgroundEffect::Acrylic
-    };
     InstallOptions {
         install_dir: PathBuf::from(get_text(controls.install_edit).trim()),
         config_mode,
         custom_config_dir: PathBuf::from(get_text(controls.cfg_edit).trim()),
-        run_mode,
-        background_effect,
         context_menu_enabled: is_checked(controls.chk_context_menu),
         launch_on_startup: is_checked(controls.chk_startup),
         create_start_shortcut: is_checked(controls.chk_shortcut),

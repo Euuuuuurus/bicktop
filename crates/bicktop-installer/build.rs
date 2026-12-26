@@ -41,6 +41,19 @@ fn main() {
         fs::write(&embedded_dst, []).expect("write empty embedded_bicktop.bin placeholder");
     }
 
+    // Embed release bicktop_tap.dll when BICKTOP_EMBED_TAP_DLL points to an existing file.
+    println!("cargo:rerun-if-env-changed=BICKTOP_EMBED_TAP_DLL");
+    let embedded_tap_dst = out_dir.join("embedded_bicktop_tap.bin");
+    let tap_source = env::var_os("BICKTOP_EMBED_TAP_DLL").map(PathBuf::from);
+    if let Some(src) = tap_source
+        && src.is_file()
+    {
+        println!("cargo:rerun-if-changed={}", src.display());
+        fs::copy(&src, &embedded_tap_dst).expect("copy BICKTOP_EMBED_TAP_DLL into OUT_DIR");
+    } else {
+        fs::write(&embedded_tap_dst, []).expect("write empty embedded_bicktop_tap.bin placeholder");
+    }
+
     // Embed Bicktop icon resource into bicktop-setup.exe.
     let rc_path = manifest_dir.join(r"..\bicktop\assets\bicktop.rc");
     let ico_path = manifest_dir.join(r"..\bicktop\assets\bicktop.ico");

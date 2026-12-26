@@ -32,6 +32,8 @@ pub(super) fn handle_hosted_settings_changed(hwnd: HWND, app: &mut App) {
 }
 
 pub(super) fn destroy_application(hwnd: HWND, app: &mut App) {
+    aux_dialogs::close_all();
+    taskbar_host::destroy_taskbar_host();
     crate::ui::settings_window::destroy_all();
     tray::remove_tray(hwnd);
     shadow::destroy_shadow();
@@ -200,9 +202,8 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
     crate::start_mode::begin_show();
     app.windows_search_pending = false;
     app.motion_surface_clean = false;
-    // Submit the initial transparent frame (t = 0) BEFORE ShowWindow so the
-    // compositor never flashes the previous steady-state frame before the
-    // enter animation starts.
+    // Pre-warm Direct2D, DirectComposition presenter, backdrop material, and icons
+    // at t = 0 while hidden so cold working-set paging never eats into the timeline.
     app.begin_animation(AnimationKind::StartOpen, 260);
     render_current_frame(hwnd, app);
     // SAFETY: hwnd is live and is an owned top-level start popup.
@@ -224,8 +225,6 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
             crate::logging::event("start-window.foreground.failed", &[]);
         }
     }
-    app.refresh_metrics();
-    app.begin_animation(AnimationKind::StartOpen, 260);
     shadow::sync_shadow(
         hwnd,
         true,
@@ -233,6 +232,8 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
         app.settings.start_fullscreen,
         app.settings.panel_radius_dip,
     );
+    // Start the entrance clock ONLY after ShowWindow/SetForegroundWindow/shadow finish.
+    app.begin_animation(AnimationKind::StartOpen, 260);
     update_diagnostic_title(hwnd, app);
     sync_animation_timers(hwnd, app);
 }
@@ -342,6 +343,8 @@ pub(super) fn finalize_hosted_settings_change(hwnd: HWND, app: &mut App) {
         app.status_text = error;
         app.status_is_error = true;
     }
+    tray::sync_tray_visibility(hwnd, !app.settings.hide_tray_icon);
+    taskbar_host::sync_taskbar_host(hwnd, &app.settings);
     if app.launch_mode_override.is_none() && app.run_mode != app.settings.run_mode {
         let _ = switch_run_mode(hwnd, app, app.settings.run_mode);
     } else if app.run_mode == bicktop_core::RunMode::Start {

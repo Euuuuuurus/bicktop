@@ -35,6 +35,7 @@ impl<'a> Painter<'a> {
             corner_radius_dip: model.tile_corner_radius_dip,
             tile_color_mode: model.tile_color_mode,
             tile_opacity: model.settings.tile_opacity,
+            global_icon_scale: model.settings.icon_scale,
             show_tile_labels: model.settings.show_tile_labels,
             hover_reveal_intensity: model.settings.hover_reveal_intensity,
             pointer_x: model.pointer_x,

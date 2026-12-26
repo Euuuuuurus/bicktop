@@ -68,6 +68,116 @@ pub const DEFAULT_START_HEIGHT_DIP: f32 = 640.0;
 pub const DEFAULT_SHOW_TILE_LABELS: bool = true;
 pub const DEFAULT_HOT_CORNER_ENABLED: bool = false;
 pub const DEFAULT_CONTEXT_MENU_ENABLED: bool = false;
+pub const DEFAULT_HIDE_TRAY_ICON: bool = false;
+pub const DEFAULT_ICON_SCALE: f32 = 1.0;
+pub const ICON_SCALE_LIMITS: (f32, f32) = (0.50, 2.00);
+pub const DEFAULT_TASKBAR_START_BUTTON_ENABLED: bool = false;
+pub const DEFAULT_TASKBAR_START_CUSTOM_COLOR: &str = "#0078D4";
+
+/// Entrance animation style for grid tiles.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TileRevealMode {
+    #[default]
+    Staggered,
+    Simplified,
+}
+
+impl TileRevealMode {
+    pub const ALL: [Self; 2] = [Self::Staggered, Self::Simplified];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Staggered => "交错入场（逐个延迟）",
+            Self::Simplified => "简化入场（同步快速）",
+        }
+    }
+}
+
+/// Vector icon style for the hosted taskbar Start button overlay.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskbarStartStyle {
+    #[default]
+    Win10Perspective,
+    Win11Default,
+    Win11SharpWhite,
+    BicktopLogo,
+    NativeClickOnly,
+}
+
+impl TaskbarStartStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Win10Perspective,
+        Self::Win11Default,
+        Self::Win11SharpWhite,
+        Self::BicktopLogo,
+        Self::NativeClickOnly,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Win10Perspective => "Win10 经典斜透视",
+            Self::Win11Default => "Win11 默认（蓝渐变）",
+            Self::Win11SharpWhite => "Win11 无圆角纯白",
+            Self::BicktopLogo => "Bicktop 专属徽标",
+            Self::NativeClickOnly => "保留原图标（仅托管点击）",
+        }
+    }
+
+    #[must_use]
+    pub const fn supports_custom_color(self) -> bool {
+        !matches!(self, Self::Win11Default | Self::NativeClickOnly)
+    }
+}
+
+/// Color mode for customizable hosted taskbar Start button styles.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskbarStartColorMode {
+    #[default]
+    FollowTheme,
+    AutoMonochrome,
+    Custom,
+}
+
+impl TaskbarStartColorMode {
+    pub const ALL: [Self; 3] = [Self::FollowTheme, Self::AutoMonochrome, Self::Custom];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::FollowTheme => "同步主题色",
+            Self::AutoMonochrome => "自动纯白 / 深灰",
+            Self::Custom => "自定义颜色",
+        }
+    }
+}
+
+/// Native taskbar surface style applied without DLL injection.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskbarAppearance {
+    #[default]
+    System,
+    Transparent,
+    Acrylic,
+}
+
+impl TaskbarAppearance {
+    pub const ALL: [Self; 3] = [Self::System, Self::Transparent, Self::Acrylic];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::System => "跟随系统",
+            Self::Transparent => "完全透明",
+            Self::Acrylic => "亚克力磨砂",
+        }
+    }
+}
 
 /// Outer hardware shadow level for non-fullscreen Start mode.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -226,6 +336,22 @@ pub struct Settings {
     pub launch_on_startup: bool,
     #[serde(default)]
     pub context_menu_enabled: bool,
+    #[serde(default)]
+    pub hide_tray_icon: bool,
+    #[serde(default = "default_icon_scale")]
+    pub icon_scale: f32,
+    #[serde(default)]
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub taskbar_start_button_enabled: bool,
+    #[serde(default)]
+    pub taskbar_start_style: TaskbarStartStyle,
+    #[serde(default)]
+    pub taskbar_start_color_mode: TaskbarStartColorMode,
+    #[serde(default = "default_taskbar_start_custom_color")]
+    pub taskbar_start_custom_color: RgbColor,
+    #[serde(default)]
+    pub taskbar_appearance: TaskbarAppearance,
     pub start_win_key_enabled: bool,
     pub start_hotkey: StartHotkey,
     pub start_fullscreen: bool,
@@ -233,6 +359,8 @@ pub struct Settings {
     pub start_height_dip: f32,
     pub start_anchor: StartAnchor,
     pub start_animation: StartAnimation,
+    #[serde(default)]
+    pub tile_reveal_mode: TileRevealMode,
 }
 
 impl Default for Settings {
@@ -283,6 +411,15 @@ impl Default for Settings {
             run_mode: RunMode::default(),
             launch_on_startup: false,
             context_menu_enabled: DEFAULT_CONTEXT_MENU_ENABLED,
+            hide_tray_icon: DEFAULT_HIDE_TRAY_ICON,
+            icon_scale: DEFAULT_ICON_SCALE,
+            onboarding_completed: false,
+            taskbar_start_button_enabled: DEFAULT_TASKBAR_START_BUTTON_ENABLED,
+            taskbar_start_style: TaskbarStartStyle::default(),
+            tile_reveal_mode: TileRevealMode::default(),
+            taskbar_start_color_mode: TaskbarStartColorMode::default(),
+            taskbar_start_custom_color: default_taskbar_start_custom_color(),
+            taskbar_appearance: TaskbarAppearance::default(),
             start_win_key_enabled: true,
             start_hotkey: StartHotkey::default(),
             start_fullscreen: false,
@@ -311,6 +448,7 @@ impl Settings {
         );
         self.group_units = self.group_units.clamp(GROUP_UNITS_MIN, GROUP_UNITS_MAX);
         self.tile_scale = sanitize_f32(self.tile_scale, DEFAULT_TILE_SCALE, TILE_SCALE_LIMITS);
+        self.icon_scale = sanitize_f32(self.icon_scale, DEFAULT_ICON_SCALE, ICON_SCALE_LIMITS);
         self.tile_gap_dip = sanitize_f32(self.tile_gap_dip, DEFAULT_TILE_GAP_DIP, TILE_GAP_LIMITS);
         self.group_gap_dip =
             sanitize_f32(self.group_gap_dip, DEFAULT_GROUP_GAP_DIP, GROUP_GAP_LIMITS);
@@ -321,6 +459,7 @@ impl Settings {
             DEFAULT_HOVER_REVEAL_INTENSITY,
             HOVER_REVEAL_INTENSITY_LIMITS,
         );
+        self.hot_corner_enabled = false;
         self.default_tile_size = self.default_tile_size.normalized();
         self.blur_sigma = sanitize_f32(self.blur_sigma, DEFAULT_BLUR_SIGMA, BLUR_SIGMA_LIMITS);
         self.tint_opacity =
@@ -394,6 +533,14 @@ impl Settings {
                 .clamp(ANIMATION_SPEED_LIMITS.0, ANIMATION_SPEED_LIMITS.1)
         }
     }
+}
+
+fn default_icon_scale() -> f32 {
+    DEFAULT_ICON_SCALE
+}
+
+fn default_taskbar_start_custom_color() -> RgbColor {
+    parse_hex_color(DEFAULT_TASKBAR_START_CUSTOM_COLOR).expect("static default color")
 }
 
 fn sanitize_f32(value: f32, default: f32, limits: (f32, f32)) -> f32 {
@@ -707,6 +854,43 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> LoadOutcome {
         outcome.settings.context_menu_enabled,
         bool
     );
+    field!("hide_tray_icon", outcome.settings.hide_tray_icon, bool);
+    field!("icon_scale", outcome.settings.icon_scale, f32);
+    if value.get("onboarding_completed").is_some() {
+        field!(
+            "onboarding_completed",
+            outcome.settings.onboarding_completed,
+            bool
+        );
+    } else {
+        // Existing settings.json predates onboarding; do not interrupt upgrading users.
+        outcome.settings.onboarding_completed = true;
+    }
+    field!(
+        "taskbar_start_button_enabled",
+        outcome.settings.taskbar_start_button_enabled,
+        bool
+    );
+    field!(
+        "taskbar_start_style",
+        outcome.settings.taskbar_start_style,
+        TaskbarStartStyle
+    );
+    field!(
+        "taskbar_start_color_mode",
+        outcome.settings.taskbar_start_color_mode,
+        TaskbarStartColorMode
+    );
+    field!(
+        "taskbar_start_custom_color",
+        outcome.settings.taskbar_start_custom_color,
+        RgbColor
+    );
+    field!(
+        "taskbar_appearance",
+        outcome.settings.taskbar_appearance,
+        TaskbarAppearance
+    );
     field!(
         "start_win_key_enabled",
         outcome.settings.start_win_key_enabled,
@@ -805,6 +989,14 @@ fn changed_setting_fields(before: &Settings, after: &Settings) -> Vec<&'static s
     changed!("run_mode", run_mode);
     changed!("launch_on_startup", launch_on_startup);
     changed!("context_menu_enabled", context_menu_enabled);
+    changed!("hide_tray_icon", hide_tray_icon);
+    changed!("icon_scale", icon_scale);
+    changed!("onboarding_completed", onboarding_completed);
+    changed!("taskbar_start_button_enabled", taskbar_start_button_enabled);
+    changed!("taskbar_start_style", taskbar_start_style);
+    changed!("taskbar_start_color_mode", taskbar_start_color_mode);
+    changed!("taskbar_start_custom_color", taskbar_start_custom_color);
+    changed!("taskbar_appearance", taskbar_appearance);
     changed!("start_win_key_enabled", start_win_key_enabled);
     changed!("start_hotkey", start_hotkey);
     changed!("start_fullscreen", start_fullscreen);
@@ -941,7 +1133,7 @@ mod tests {
         assert_eq!(outcome.settings.hover_reveal_intensity, 1.0);
         assert!(!outcome.settings.show_tile_labels);
         assert_eq!(outcome.settings.window_shadow, WindowShadowLevel::Deep);
-        assert!(outcome.settings.hot_corner_enabled);
+        assert!(!outcome.settings.hot_corner_enabled);
         assert_eq!(
             outcome.settings.default_tile_size,
             TileSize::Custom { cols: 3, rows: 2 }

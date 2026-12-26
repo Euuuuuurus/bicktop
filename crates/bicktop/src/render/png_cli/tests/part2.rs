@@ -534,6 +534,8 @@ fn context_menu_draws_checked_rows_and_open_submenu_over_the_canvas() {
         target: crate::app::ContextMenuTarget::Canvas,
         pending_hover: None,
         safe_triangle: None,
+        last_pointer_dip: None,
+        submenu_leave_started_at: None,
         age_ms: 0,
     };
     model.context_menu = Some(&menu);

@@ -246,6 +246,7 @@ impl App {
             apply_group_drag_target(&mut self.tile_board, &drag.source_group_id, target)
         });
         if moved {
+            self.push_undo_snapshot();
             self.tile_board.groups = self.tile_board.groups.clone();
             self.hovered = None;
             self.hovered_group_header = None;
@@ -378,7 +379,15 @@ impl App {
             || self.dragging_folder_scrollbar.is_some()
             || self.active_tile_drag.is_some()
             || self.active_tile_resize.is_some()
-            || self.active_group_drag.is_some();
+            || self.active_group_drag.is_some()
+            || self.active_marquee.is_some()
+            || self.pending_marquee.is_some();
+        if self.active_marquee.take().is_some() || self.pending_marquee.take().is_some() {
+            changed = true;
+        }
+        if self.pending_group_drag.take().is_some() {
+            changed = true;
+        }
         if self.active_tile_resize.take().is_some() {
             self.clear_regular_status();
             changed = true;
@@ -430,5 +439,106 @@ impl App {
     /// returns a dragged tile to its original slot without committing data.
     pub fn cancel_pointer_interaction(&mut self) -> bool {
         self.cancel_pointer_gesture_state(true)
+    }
+
+    pub fn on_mbutton_down(&mut self, x: i32, y: i32, toggle: bool, range: bool) -> bool {
+        self.pointer_x = x;
+        self.pointer_y = y;
+        self.keyboard_focus_visible = false;
+        if self.context_menu.is_some() {
+            self.close_context_menu();
+            return true;
+        }
+        if self.active_tile_drag.is_some()
+            || self.active_group_drag.is_some()
+            || self.active_tile_resize.is_some()
+            || self.active_marquee.is_some()
+        {
+            let _ = self.cancel_pointer_interaction();
+            return true;
+        }
+        if self.rename_state.is_some() {
+            let _ = self.confirm_rename();
+        }
+        if self.nav_panel.is_open() || self.geometry().nav_consumes_pointer(x, y, self.nav_panel) {
+            let was_open = self.nav_panel.is_open();
+            if was_open {
+                self.nav_panel = NavPanel::Closed;
+            }
+            return was_open;
+        }
+        if self.view_mode != ViewMode::Tiles {
+            let list = self.list_geometry();
+            if let Some(index) = list.entry_at(x, y, self.list_scroll_dip) {
+                self.hovered_list_tile = Some(index);
+                self.selected_folder_row = None;
+                let list_order: Vec<usize> = list
+                    .layout
+                    .groups
+                    .iter()
+                    .flat_map(|group| group.entries.iter().map(|entry| entry.tile_index))
+                    .collect();
+                self.selection
+                    .click_in_order(index, toggle, range, &list_order);
+                return true;
+            }
+            if !toggle && !self.selection.is_empty() {
+                self.selection.clear();
+                return true;
+            }
+            return false;
+        }
+        if let Some(index) = self.tile_at(x, y) {
+            self.selected_folder_row = None;
+            self.pressed = None;
+            let layout = self.active_grouped_layout();
+            let ordered = bicktop_core::visual_tile_order(&layout);
+            self.selection
+                .click_in_order(index, toggle, range, &ordered);
+            return true;
+        }
+        if !toggle && (!self.selection.is_empty() || self.selected_folder_row.is_some()) {
+            self.selection.clear();
+            self.selected_folder_row = None;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn pointer_to_content_dip(&self, x: i32, y: i32) -> (f32, f32) {
+        let grid = self.geometry().grid;
+        let scale = grid.scale.max(0.1);
+        (
+            (x as f32 - grid.grid_left) / scale,
+            (y as f32 - grid.grid_top) / scale + self.scroll_dip,
+        )
+    }
+
+    pub(super) fn update_marquee_pointer(&mut self, x: i32, y: i32) -> bool {
+        let current = self.pointer_to_content_dip(x, y);
+        let Some(marquee) = self.active_marquee.as_mut() else {
+            return false;
+        };
+        marquee.current_dip = current;
+        let box_rect = marquee.content_rect();
+        let additive = marquee.additive;
+        let base = marquee.base_selection.clone();
+        let layout = self.active_grouped_layout();
+        let mut hits: Vec<usize> = layout
+            .placements
+            .iter()
+            .filter(|placement| {
+                let r = placement.rect;
+                r.x < box_rect.x + box_rect.width
+                    && r.x + r.width > box_rect.x
+                    && r.y < box_rect.y + box_rect.height
+                    && r.y + r.height > box_rect.y
+            })
+            .map(|placement| placement.tile_index)
+            .collect();
+        hits.sort_unstable();
+        hits.dedup();
+        self.selection.set_marquee_selection(&hits, additive, &base);
+        true
     }
 }

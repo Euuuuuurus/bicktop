@@ -186,7 +186,7 @@ pub(super) fn synthetic_active_group_drag(
     );
     let end = (
         target.header_rect.x + target.header_rect.width * 0.5,
-        target.header_rect.y + target.header_rect.height * 0.78,
+        target.content_bottom - 10.0,
     );
     let pointer = (
         start.0 + (end.0 - start.0) * eased,

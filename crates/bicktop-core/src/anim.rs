@@ -631,11 +631,17 @@ pub struct RevealTimeline {
     max_delay_ms: u32,
     item_duration_ms: u32,
     total_duration_ms: u32,
+    offset_dip: f32,
 }
 
 impl RevealTimeline {
     #[must_use]
     pub fn new(scale: f32) -> Self {
+        Self::new_with_mode(scale, crate::TileRevealMode::Staggered)
+    }
+
+    #[must_use]
+    pub fn new_with_mode(scale: f32, mode: crate::TileRevealMode) -> Self {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale.clamp(0.01, 100.0)
         } else {
@@ -648,17 +654,34 @@ impl RevealTimeline {
                 max_delay_ms: 0,
                 item_duration_ms: 0,
                 total_duration_ms: 0,
+                offset_dip: 0.0,
             };
         }
-        let stagger_ms = ((REVEAL_STAGGER_MS as f32) / scale).round().max(1.0) as u32;
-        let max_delay_ms = ((REVEAL_MAX_DELAY_MS as f32) / scale).round().max(1.0) as u32;
-        let item_duration_ms = ((REVEAL_ITEM_MS as f32) / scale).round().max(1.0) as u32;
-        Self {
-            scale,
-            stagger_ms,
-            max_delay_ms,
-            item_duration_ms,
-            total_duration_ms: max_delay_ms.saturating_add(item_duration_ms),
+        match mode {
+            crate::TileRevealMode::Staggered => {
+                let stagger_ms = ((REVEAL_STAGGER_MS as f32) / scale).round().max(1.0) as u32;
+                let max_delay_ms = ((REVEAL_MAX_DELAY_MS as f32) / scale).round().max(1.0) as u32;
+                let item_duration_ms = ((REVEAL_ITEM_MS as f32) / scale).round().max(1.0) as u32;
+                Self {
+                    scale,
+                    stagger_ms,
+                    max_delay_ms,
+                    item_duration_ms,
+                    total_duration_ms: max_delay_ms.saturating_add(item_duration_ms),
+                    offset_dip: 16.0,
+                }
+            }
+            crate::TileRevealMode::Simplified => {
+                let item_duration_ms = (130.0 / scale).round().max(1.0) as u32;
+                Self {
+                    scale,
+                    stagger_ms: 0,
+                    max_delay_ms: 0,
+                    item_duration_ms,
+                    total_duration_ms: item_duration_ms,
+                    offset_dip: 6.0,
+                }
+            }
         }
     }
 
@@ -674,7 +697,7 @@ impl RevealTimeline {
 
     #[must_use]
     pub fn delay_ms(&self, index: usize) -> u32 {
-        if !self.enabled() {
+        if !self.enabled() || self.stagger_ms == 0 || self.max_delay_ms == 0 {
             return 0;
         }
         let stagger_count = (self.max_delay_ms / self.stagger_ms.max(1)) as usize;
@@ -696,7 +719,7 @@ impl RevealTimeline {
             return RevealItem {
                 progress: 0.0,
                 opacity: 0.0,
-                offset_dip: 16.0,
+                offset_dip: self.offset_dip,
             };
         }
         let local = (elapsed_ms - delay) as f32 / self.item_duration_ms as f32;
@@ -711,7 +734,7 @@ impl RevealTimeline {
         RevealItem {
             progress: eased,
             opacity: eased.clamp(0.0, 1.0),
-            offset_dip: 16.0 * (1.0 - eased),
+            offset_dip: self.offset_dip * (1.0 - eased),
         }
     }
 }
@@ -1675,5 +1698,17 @@ mod tests {
         assert_eq!(nav_control_progress(0, 0), 1.0);
         assert_eq!(nav_pressed_scale(0, 0), TILE_PRESS_SCALE);
         assert_eq!(nav_pressed_scale(80, 80), TILE_PRESS_SCALE);
+    }
+
+    #[test]
+    fn simplified_reveal_uses_zero_stagger_and_shorter_duration() {
+        let staggered = RevealTimeline::new_with_mode(1.0, crate::TileRevealMode::Staggered);
+        let simplified = RevealTimeline::new_with_mode(1.0, crate::TileRevealMode::Simplified);
+        assert!(staggered.delay_ms(5) > 0);
+        assert_eq!(simplified.delay_ms(0), 0);
+        assert_eq!(simplified.delay_ms(5), 0);
+        assert_eq!(simplified.delay_ms(50), 0);
+        assert!(simplified.total_duration_ms() < staggered.total_duration_ms());
+        assert_eq!(simplified.evaluate(0, 65), simplified.evaluate(12, 65));
     }
 }

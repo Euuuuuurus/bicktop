@@ -111,21 +111,14 @@ fn context_menu_models_gate_commands_and_show_checked_values() {
     else {
         panic!("personalize submenu missing");
     };
-    assert!(personalize_children.iter().any(|entry| matches!(
-        entry,
-        MenuEntry::Action {
-            command: MenuCommand::SetColor(Some(3)),
-            checked: true,
-            ..
-        }
-    )));
-    assert!(personalize_children.iter().any(|entry| matches!(
-        entry,
-        MenuEntry::Action {
-            command: MenuCommand::ChooseCustomIcon,
-            ..
-        }
-    )));
+    let has_cmd = |cmd: MenuCommand| {
+        personalize_children.iter().any(
+            |e| matches!(e, MenuEntry::Action { command, enabled: true, .. } if *command == cmd),
+        )
+    };
+    assert!(has_cmd(MenuCommand::OpenTileColorPicker));
+    assert!(has_cmd(MenuCommand::OpenTileIconAdjust));
+    assert!(has_cmd(MenuCommand::ChooseCustomIcon));
 
     let mut wide = application.clone();
     wide.size = TileSize::Wide;
@@ -617,6 +610,8 @@ fn submenu_survives_diagonal_travel_and_closes_after_system_delay() {
         target: ContextMenuTarget::Canvas,
         pending_hover: None,
         safe_triangle: None,
+        last_pointer_dip: None,
+        submenu_leave_started_at: None,
         age_ms: 0,
     });
     let geometry = app.context_menu_geometry().expect("menu geometry");
@@ -659,29 +654,34 @@ fn submenu_survives_diagonal_travel_and_closes_after_system_delay() {
     let leave_at = origin + std::time::Duration::from_millis(500);
     assert!(app.handle_context_menu_pointer_move_at(900, 650, leave_at));
     let state = app.context_menu.as_ref().expect("context menu");
-    assert_eq!(state.model.open_submenu(), Some(0));
-    let pending = state.pending_hover.as_ref().expect("delayed close");
-    assert_eq!(pending.next_root, None);
-    let configured = std::time::Duration::from_millis(u64::from(system_menu_show_delay_ms()));
-    assert_eq!(pending.due.saturating_duration_since(leave_at), configured);
-    if configured > std::time::Duration::from_millis(1) {
-        assert!(!app.advance_context_menu_hover(
-            leave_at + configured - std::time::Duration::from_millis(1)
-        ));
-        assert_eq!(
-            app.context_menu
-                .as_ref()
-                .and_then(|state| state.model.open_submenu()),
-            Some(0)
-        );
-    }
-    assert!(
-        app.advance_context_menu_hover(leave_at + configured + std::time::Duration::from_millis(1))
-    );
+    // Moving outside the safe triangle closes the submenu immediately instead of sticking.
+    assert_eq!(state.model.open_submenu(), None);
+    assert!(state.pending_hover.is_none());
+
+    // Moving vertically onto another root row immediately shifts highlight and closes submenu.
+    let geometry = app.context_menu_geometry().expect("menu geometry");
+    let parent_row = geometry.root_rows[0].expect("parent row");
+    let next_row = geometry.root_rows[1].expect("adjacent root row");
+    assert!(app.handle_context_menu_pointer_move_at(
+        (parent_row.x + 40.0).round() as i32,
+        (parent_row.y + parent_row.height * 0.5).round() as i32,
+        leave_at + std::time::Duration::from_millis(10),
+    ));
     assert_eq!(
         app.context_menu
             .as_ref()
-            .and_then(|state| state.model.open_submenu()),
+            .and_then(|s| s.model.open_submenu()),
+        Some(0)
+    );
+    assert!(app.handle_context_menu_pointer_move_at(
+        (next_row.x + 40.0).round() as i32,
+        (next_row.y + next_row.height * 0.5).round() as i32,
+        leave_at + std::time::Duration::from_millis(20),
+    ));
+    assert_eq!(
+        app.context_menu
+            .as_ref()
+            .and_then(|s| s.model.open_submenu()),
         None
     );
 }

@@ -125,7 +125,11 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         )
     }?;
     _singleton.attach_window(hwnd)?;
-    tray::init_tray(hwnd);
+    tray::sync_tray_visibility(hwnd, !initial.settings.hide_tray_icon);
+    taskbar_host::sync_taskbar_host(hwnd, &initial.settings);
+    if !initial.settings.onboarding_completed && !cfg!(test) {
+        let _ = crate::ui::onboarding::open(hwnd, initial.settings.clone(), initial.store.clone());
+    }
 
     match RegisteredDropTarget::register(hwnd, Arc::clone(&initial.drop_region)) {
         Ok(target) => initial.drop_target = Some(target),

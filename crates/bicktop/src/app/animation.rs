@@ -112,9 +112,18 @@ impl App {
         let mut changed = self.advance_raw_clocks(raw_delta_ms);
 
         if self.animation_active() {
+            let anim_step = if self.animation_elapsed_ms > 0
+                && matches!(
+                    self.animation_kind,
+                    AnimationKind::StartOpen | AnimationKind::StartClose
+                ) {
+                delta_ms.min(33)
+            } else {
+                delta_ms
+            };
             self.animation_elapsed_ms = self
                 .animation_elapsed_ms
-                .saturating_add(delta_ms)
+                .saturating_add(anim_step)
                 .min(self.animation_duration_ms);
             changed = true;
         }

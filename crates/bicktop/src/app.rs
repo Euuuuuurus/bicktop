@@ -378,7 +378,33 @@ pub struct ContextMenuState {
     pub target: ContextMenuTarget,
     pub pending_hover: Option<PendingContextHover>,
     pub safe_triangle: Option<MenuSafeTriangle>,
+    pub last_pointer_dip: Option<(f32, f32)>,
+    pub submenu_leave_started_at: Option<Instant>,
     pub age_ms: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveMarqueeSelect {
+    pub start_dip: (f32, f32),
+    pub current_dip: (f32, f32),
+    pub additive: bool,
+    pub base_selection: HashSet<usize>,
+}
+
+impl ActiveMarqueeSelect {
+    #[must_use]
+    pub fn content_rect(&self) -> GridRect {
+        let left = self.start_dip.0.min(self.current_dip.0);
+        let right = self.start_dip.0.max(self.current_dip.0);
+        let top = self.start_dip.1.min(self.current_dip.1);
+        let bottom = self.start_dip.1.max(self.current_dip.1);
+        GridRect {
+            x: left,
+            y: top,
+            width: (right - left).max(0.0),
+            height: (bottom - top).max(0.0),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -445,6 +471,9 @@ pub struct App {
     pub active_tile_drag: Option<ActiveTileDrag>,
     pub active_tile_resize: Option<ActiveTileResize>,
     pub active_group_drag: Option<ActiveGroupDrag>,
+    pending_group_drag: Option<(usize, i32, i32)>,
+    pub active_marquee: Option<ActiveMarqueeSelect>,
+    pending_marquee: Option<(i32, i32, bool)>,
     pub tile_drag_settle: Option<TileDragSettle>,
     pub size_transition: Option<SizeTransitionState>,
     pub folder_list_scroll: HashMap<String, f32>,
@@ -562,6 +591,8 @@ pub struct App {
     pub settings_open_requested: bool,
     pub start_hide_requested: bool,
     pub windows_search_pending: bool,
+    pub tile_color_session: Option<Vec<TileColorBackup>>,
+    pub tile_icon_session: Option<Vec<TileIconBackup>>,
     pub ime_composition: String,
     pub import_mode: bool,
     pub expanded_tile_folder: Option<String>,
@@ -654,6 +685,9 @@ fn folder_snapshot_key(path: &Path) -> String {
 fn shell_actions_disabled() -> bool {
     env::var("BICKTOP_DISABLE_SHELL_ACTIONS").is_ok_and(|value| value == "1")
 }
+
+pub type TileColorBackup = (String, Option<u8>, Option<bicktop_core::RgbColor>);
+pub type TileIconBackup = (String, Option<u16>, i8, i8);
 
 pub(super) fn system_menu_show_delay_ms() -> u32 {
     let mut delay = 400_u32;

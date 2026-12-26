@@ -20,6 +20,8 @@ pub enum MenuCommand {
     CopyPath,
     Resize(TileSize),
     SetColor(Option<u8>),
+    OpenTileColorPicker,
+    OpenTileIconAdjust,
     ChooseCustomIcon,
     ResetTileAppearance,
     Unpin,

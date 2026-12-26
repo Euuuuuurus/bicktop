@@ -11,6 +11,44 @@ impl App {
         if self.active_tile_resize.is_some() {
             return self.update_active_tile_resize_pointer(x, y);
         }
+        if self.active_marquee.is_some() {
+            return self.update_marquee_pointer(x, y);
+        }
+        if let Some((start_x, start_y, additive)) = self.pending_marquee {
+            let threshold =
+                bicktop_core::tile_ui::DRAG_START_DISTANCE_DIP * self.geometry().scale.max(0.1);
+            let dx = (x - start_x) as f32;
+            let dy = (y - start_y) as f32;
+            if dx * dx + dy * dy > threshold * threshold {
+                self.pending_marquee = None;
+                self.pressed = None;
+                let start_dip = self.pointer_to_content_dip(start_x, start_y);
+                let current_dip = self.pointer_to_content_dip(x, y);
+                let base_selection = if additive {
+                    self.selection.selected_indices().into_iter().collect()
+                } else {
+                    HashSet::new()
+                };
+                self.active_marquee = Some(ActiveMarqueeSelect {
+                    start_dip,
+                    current_dip,
+                    additive,
+                    base_selection,
+                });
+                return self.update_marquee_pointer(x, y);
+            }
+            return false;
+        }
+        if let Some((group_index, start_x, start_y)) = self.pending_group_drag {
+            let threshold =
+                bicktop_core::tile_ui::DRAG_START_DISTANCE_DIP * self.geometry().scale.max(0.1);
+            let dx = (x - start_x) as f32;
+            let dy = (y - start_y) as f32;
+            if dx * dx + dy * dy > threshold * threshold {
+                self.pending_group_drag = None;
+                return self.begin_group_drag(group_index);
+            }
+        }
         if self.active_group_drag.is_some() {
             return self.update_active_group_drag_pointer(x, y);
         }
@@ -223,7 +261,14 @@ impl App {
                 self.hovered_group_header = None;
                 self.folder_scrollbar_hovered_key = None;
                 self.canvas_scrollbar_hovered = false;
-                self.selection.click(index, toggle, range);
+                let list_order: Vec<usize> = list
+                    .layout
+                    .groups
+                    .iter()
+                    .flat_map(|group| group.entries.iter().map(|entry| entry.tile_index))
+                    .collect();
+                self.selection
+                    .click_in_order(index, toggle, range, &list_order);
                 if self.selection.is_selected(index) {
                     self.pressed_list_tile = Some(index);
                 }
@@ -281,7 +326,10 @@ impl App {
         if let Some(hit) = self.group_header_hit_at(x, y) {
             return match hit {
                 GroupHeaderHit::Collapse(index) => self.toggle_group_header(index),
-                GroupHeaderHit::Rename(index) => self.begin_rename_group(index),
+                GroupHeaderHit::Rename(index) => {
+                    self.pending_group_drag = Some((index, x, y));
+                    true
+                }
                 GroupHeaderHit::Drag(index) => self.begin_group_drag(index),
             };
         }
@@ -298,7 +346,10 @@ impl App {
         }
         if let Some(index) = self.tile_at(x, y) {
             self.selected_folder_row = None;
-            self.selection.click(index, toggle, range);
+            let layout = self.active_grouped_layout();
+            let ordered = bicktop_core::visual_tile_order(&layout);
+            self.selection
+                .click_in_order(index, toggle, range, &ordered);
             if self.try_begin_tile_resize(index, x, y) {
                 // SAFETY: self.hwnd is live on the UI thread.
                 let _ = unsafe { SetCapture(self.hwnd) };
@@ -317,15 +368,17 @@ impl App {
             }
             return true;
         }
-        if (!toggle && !self.selection.is_empty()) || self.selected_folder_row.is_some() {
-            if !toggle {
-                self.selection.clear();
-                self.selected_folder_row = None;
-            }
-            self.pressed = None;
-            return true;
+        self.selected_folder_row = None;
+        self.pressed = None;
+        if !toggle {
+            self.selection.clear();
         }
-        false
+        self.pending_marquee = Some((x, y, toggle));
+        if !self.hwnd.0.is_null() {
+            // SAFETY: self.hwnd belongs to this UI thread and remains live while pending/active.
+            let _ = unsafe { SetCapture(self.hwnd) };
+        }
+        true
     }
 
     pub fn on_capture_changed(&mut self) -> bool {
@@ -367,6 +420,15 @@ impl App {
             // SAFETY: This UI thread acquired capture when the scrollbar drag began.
             let _ = unsafe { ReleaseCapture() };
             return true;
+        }
+        if self.active_marquee.take().is_some() || self.pending_marquee.take().is_some() {
+            if !self.hwnd.0.is_null() {
+                let _ = unsafe { ReleaseCapture() };
+            }
+            return true;
+        }
+        if let Some((group_index, _, _)) = self.pending_group_drag.take() {
+            return self.begin_rename_group(group_index);
         }
         if let Some(resize) = self.active_tile_resize.take() {
             // SAFETY: Capture was acquired when tile resize began.
