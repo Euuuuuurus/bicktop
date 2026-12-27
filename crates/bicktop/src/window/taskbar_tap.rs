@@ -31,10 +31,13 @@ use windows::core::{GUID, HRESULT, PCWSTR, s, w};
 use super::super::WM_APP_START_TOGGLE;
 
 const CLSID_BICKTOP_TAP: GUID = GUID::from_u128(0x7B51_F2A8_4C3E_49E1_B8C2_9A4E_1D60_F311);
-const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v3");
+const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v7");
 const CMD_APPLY_XAML: usize = 1;
 const CMD_RESTORE: usize = 2;
 const CMD_PING: usize = 3;
+const CMD_SET_SHELL_INTERCEPT: usize = 4;
+#[allow(dead_code)]
+const CMD_PING_SHELL: usize = 5;
 const PING_READY_NO_SLOT: isize = 0xB1C7;
 const PING_READY_HOOKED: isize = 0xB1C8;
 const ATTACH_RETRY_COOLDOWN: Duration = Duration::from_secs(10);
@@ -54,6 +57,7 @@ static START_RECT_B: AtomicI32 = AtomicI32::new(0);
 std::thread_local! {
     static LAST_ATTACH_FAIL: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
     static LAST_APPLIED_XAML: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static LAST_SHELL_INTERCEPT: std::cell::Cell<Option<(isize, bool, bool)>> = const { std::cell::Cell::new(None) };
 }
 
 fn hex_rgb(rgb: [u8; 3]) -> String {
@@ -106,7 +110,7 @@ pub(crate) fn build_start_icon_xaml(style: TaskbarStartStyle, rgb: [u8; 3]) -> O
         }
     };
     Some(format!(
-        "<Viewbox xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" Width=\"24\" Height=\"24\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" IsHitTestVisible=\"False\"><Canvas Width=\"24\" Height=\"24\">{body}</Canvas></Viewbox>"
+        "<Canvas xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" Width=\"24\" Height=\"24\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" IsHitTestVisible=\"False\">{body}</Canvas>"
     ))
 }
 
@@ -184,8 +188,29 @@ pub(crate) fn sync_tap_xaml(hwnd: HWND, style: TaskbarStartStyle, rgb: [u8; 3]) 
     }
 }
 
+pub(crate) fn sync_shell_intercept(
+    tap_hwnd: HWND,
+    main_hwnd: HWND,
+    intercept_win: bool,
+    intercept_search: bool,
+) {
+    let key = (main_hwnd.0 as isize, intercept_win, intercept_search);
+    if LAST_SHELL_INTERCEPT.with(|c| c.get() == Some(key)) {
+        return;
+    }
+    let mut payload = [0_u8; 14];
+    payload[0..4].copy_from_slice(&std::process::id().to_le_bytes());
+    payload[4..12].copy_from_slice(&(main_hwnd.0 as isize as i64).to_le_bytes());
+    payload[12] = u8::from(intercept_win);
+    payload[13] = u8::from(intercept_search);
+    if send_tap_cmd(tap_hwnd, CMD_SET_SHELL_INTERCEPT, &payload) == Some(1) {
+        LAST_SHELL_INTERCEPT.with(|c| c.set(Some(key)));
+    }
+}
+
 pub(crate) fn clear_cached_xaml() {
     LAST_APPLIED_XAML.with(|slot| *slot.borrow_mut() = None);
+    LAST_SHELL_INTERCEPT.with(|slot| slot.set(None));
 }
 
 fn staged_tap_dll_path() -> Option<PathBuf> {
@@ -251,34 +276,50 @@ pub(crate) fn ensure_tap_attached() -> Option<(HWND, bool)> {
     let init_fn: InitXamlDiagExFn = unsafe { std::mem::transmute(proc_addr) };
 
     let dll_wide = to_wide_null(&dll_path.to_string_lossy());
-    let empty = [0_u16];
     let err_not_found = HRESULT(0x8007_0490_u32 as i32);
+    let init_fn_addr = init_fn as usize;
+    let mut consecutive_not_found = 0_u32;
     for idx in 1..=16_u32 {
         let ep = to_wide_null(&format!("VisualDiagConnection{idx}"));
-        let hr = unsafe {
-            init_fn(
-                PCWSTR(ep.as_ptr()),
-                explorer_pid,
-                PCWSTR(empty.as_ptr()),
-                PCWSTR(dll_wide.as_ptr()),
-                CLSID_BICKTOP_TAP,
-                PCWSTR(empty.as_ptr()),
-            )
-        };
+        let dll_copy = dll_wide.clone();
+        // Windows.UI.Xaml caches per-thread XAML diagnostics init state; run each
+        // connection attempt on a fresh thread and pass null for optional strings.
+        let hr = std::thread::spawn(move || {
+            // SAFETY: Function pointer came from Windows.UI.Xaml.dll::InitializeXamlDiagnosticsEx.
+            let f: InitXamlDiagExFn = unsafe { std::mem::transmute(init_fn_addr) };
+            unsafe {
+                f(
+                    PCWSTR(ep.as_ptr()),
+                    explorer_pid,
+                    PCWSTR::null(),
+                    PCWSTR(dll_copy.as_ptr()),
+                    CLSID_BICKTOP_TAP,
+                    PCWSTR::null(),
+                )
+            }
+        })
+        .join()
+        .unwrap_or(HRESULT(-1));
+
         if hr == err_not_found {
-            break;
+            consecutive_not_found += 1;
+            if consecutive_not_found >= 4 {
+                break;
+            }
+            continue;
         }
+        consecutive_not_found = 0;
         if hr.is_err() {
             continue;
         }
-        for _ in 0..10 {
+        for _ in 0..30 {
             if let Some(hwnd) = find_tap_hwnd()
                 && tap_ping(hwnd) == Some(true)
             {
                 LAST_ATTACH_FAIL.with(|c| c.set(None));
                 return Some((hwnd, true));
             }
-            std::thread::sleep(Duration::from_millis(15));
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -349,11 +390,11 @@ unsafe extern "system" fn low_level_mouse_proc(
             let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
             let pt = info.pt;
             if msg == WM_LBUTTONDOWN {
-                let in_rect = pt.x >= START_RECT_L.load(Ordering::Relaxed)
+                let in_start = pt.x >= START_RECT_L.load(Ordering::Relaxed)
                     && pt.x < START_RECT_R.load(Ordering::Relaxed)
                     && pt.y >= START_RECT_T.load(Ordering::Relaxed)
                     && pt.y < START_RECT_B.load(Ordering::Relaxed);
-                if in_rect && point_on_taskbar(pt) {
+                if in_start && point_on_taskbar(pt) {
                     START_DOWN_SWALLOWED.store(true, Ordering::Release);
                     return LRESULT(1);
                 }

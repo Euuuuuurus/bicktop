@@ -906,6 +906,11 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> LoadOutcome {
         outcome.settings.start_animation,
         StartAnimation
     );
+    field!(
+        "tile_reveal_mode",
+        outcome.settings.tile_reveal_mode,
+        TileRevealMode
+    );
 
     // V3 exposed neither motion preference in settings, so a persisted
     // reduce_motion=true was an invisible trap that disabled every timeline.
@@ -1004,6 +1009,7 @@ fn changed_setting_fields(before: &Settings, after: &Settings) -> Vec<&'static s
     changed!("start_height_dip", start_height_dip);
     changed!("start_anchor", start_anchor);
     changed!("start_animation", start_animation);
+    changed!("tile_reveal_mode", tile_reveal_mode);
     fields
 }
 
@@ -1167,5 +1173,41 @@ mod tests {
         };
         store.save(&settings).unwrap();
         assert_eq!(store.load().unwrap().settings, settings);
+    }
+
+    #[test]
+    fn tile_reveal_mode_round_trips_through_parse_and_store() {
+        let parsed = parse_settings_bytes(br#"{"tile_reveal_mode":"simplified"}"#);
+        assert_eq!(parsed.settings.tile_reveal_mode, TileRevealMode::Simplified);
+        assert!(parsed.field_errors.is_empty());
+        assert!(!parsed.recovered);
+
+        let root = std::env::temp_dir().join(format!(
+            "bicktop-reveal-mode-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let store = SettingsStore::new(root.join("settings.json"));
+        let settings = Settings {
+            tile_reveal_mode: TileRevealMode::Simplified,
+            ..Settings::default()
+        };
+        store.save(&settings).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.settings.tile_reveal_mode, TileRevealMode::Simplified);
+        assert!(loaded.field_errors.is_empty());
+        assert!(!loaded.recovered);
+
+        let invalid = parse_settings_bytes(br#"{"tile_reveal_mode":"invalid"}"#);
+        assert_eq!(invalid.settings.tile_reveal_mode, TileRevealMode::Staggered);
+        assert!(
+            invalid
+                .field_errors
+                .iter()
+                .any(|error| error.field == "tile_reveal_mode")
+        );
     }
 }

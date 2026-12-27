@@ -16,6 +16,7 @@
 
 #![allow(non_snake_case)]
 
+mod shell_hook;
 mod tree;
 mod xaml_abi;
 
@@ -42,10 +43,12 @@ use tree::{
 };
 use xaml_abi::*;
 
-const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v3");
+const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v7");
 const CMD_APPLY_XAML: usize = 1;
 const CMD_RESTORE: usize = 2;
 const CMD_PING: usize = 3;
+const CMD_SET_SHELL_INTERCEPT: usize = 4;
+const CMD_PING_SHELL: usize = 5;
 const PING_READY_NO_SLOT: isize = 0xB1C7;
 const PING_READY_HOOKED: isize = 0xB1C8;
 const TIMER_WATCHDOG: usize = 1;
@@ -123,7 +126,10 @@ unsafe extern "system" fn cb_qi(
         return E_POINTER;
     }
     let iid = unsafe { *riid };
-    if iid == IID_IUNKNOWN || iid == IID_IVISUAL_TREE_SERVICE_CALLBACK {
+    if iid == IID_IUNKNOWN
+        || iid == IID_IVISUAL_TREE_SERVICE_CALLBACK
+        || iid == IID_IVISUAL_TREE_SERVICE_CALLBACK2
+    {
         unsafe {
             cb_add_ref(this);
             *ppv = this;
@@ -156,7 +162,18 @@ unsafe extern "system" fn cb_on_visual_tree_change(
     element: VisualElement,
     mutation_type: i32,
 ) -> HRESULT {
-    if this.is_null() || mutation_type != MUTATION_ADD || element.handle == 0 {
+    if this.is_null() {
+        return S_OK;
+    }
+    let type_name = unsafe { bstr_to_string(element.element_type) };
+    let name = unsafe { bstr_to_string(element.name) };
+    unsafe {
+        free_bstr(element.element_type);
+        free_bstr(element.name);
+        free_bstr(element.src_info.file_name);
+        free_bstr(element.src_info.hash);
+    }
+    if mutation_type != MUTATION_ADD || element.handle == 0 {
         return S_OK;
     }
     let cb = unsafe { &*(this as *const TapCallback) };
@@ -169,16 +186,11 @@ unsafe extern "system" fn cb_on_visual_tree_change(
         return S_OK;
     }
 
-    let type_name = unsafe { bstr_to_string(element.element_type) };
-    let name = unsafe { bstr_to_string(element.name) };
-    let is_candidate = relation.parent == 0
-        || type_name.ends_with("RootScrollViewer")
-        || type_name.ends_with("Grid")
-        || type_name.ends_with("Border")
-        || type_name.contains("TaskbarFrame")
+    let is_candidate = type_name.contains("TaskbarFrame")
         || type_name.contains("ExperienceToggleButton")
         || name == "LaunchListButton"
-        || name == "StartButton";
+        || name == "StartButton"
+        || (type_name.ends_with("RootScrollViewer") && relation.parent != 0);
     if !is_candidate {
         return S_OK;
     }
@@ -199,11 +211,21 @@ unsafe extern "system" fn cb_on_visual_tree_change(
     S_OK
 }
 
-static CB_VTBL: SyncVtbl<4> = SyncVtbl([
+unsafe extern "system" fn cb_on_element_state_changed(
+    _this: *mut c_void,
+    _element: u64,
+    _state: i32,
+    _context: *const u16,
+) -> HRESULT {
+    S_OK
+}
+
+static CB_VTBL: SyncVtbl<5> = SyncVtbl([
     cb_qi as *const c_void,
     cb_add_ref as *const c_void,
     cb_release as *const c_void,
     cb_on_visual_tree_change as *const c_void,
+    cb_on_element_state_changed as *const c_void,
 ]);
 
 unsafe extern "system" fn tap_qi(
@@ -276,7 +298,9 @@ unsafe extern "system" fn tap_set_site(this: *mut c_void, punk_site: *mut c_void
     let Some(diag) = (unsafe { com_query_interface(punk_site, &IID_IXAML_DIAGNOSTICS) }) else {
         return E_NOINTERFACE;
     };
-    let Some(vts) = (unsafe { com_query_interface(punk_site, &IID_IVISUAL_TREE_SERVICE) }) else {
+    let vts_opt = (unsafe { com_query_interface(punk_site, &IID_IVISUAL_TREE_SERVICE3) })
+        .or_else(|| unsafe { com_query_interface(punk_site, &IID_IVISUAL_TREE_SERVICE) });
+    let Some(vts) = vts_opt else {
         unsafe { com_release(diag) };
         return E_NOINTERFACE;
     };
@@ -292,7 +316,24 @@ unsafe extern "system" fn tap_set_site(this: *mut c_void, punk_site: *mut c_void
     if site.callback.is_null() {
         return E_POINTER;
     }
-    unsafe { vts_advise(vts, site.callback.cast()) }
+    // AdviseVisualTreeChange must run on a separate thread after SetSite returns
+    // so Windows.UI.Xaml marshals full DesktopWindowXamlSource island enumeration.
+    unsafe {
+        com_add_ref(vts);
+        cb_add_ref(site.callback.cast());
+    }
+    let vts_addr = vts as usize;
+    let cb_addr = site.callback as usize;
+    std::thread::spawn(move || {
+        let vts_ptr = vts_addr as *mut c_void;
+        let cb_ptr = cb_addr as *mut c_void;
+        let _ = unsafe { vts_advise(vts_ptr, cb_ptr) };
+        unsafe {
+            cb_release(cb_ptr);
+            com_release(vts_ptr);
+        }
+    });
+    S_OK
 }
 
 unsafe extern "system" fn tap_get_site(
@@ -433,7 +474,7 @@ fn scan_handle_for_start_slots(diag: *mut c_void, root_handle: u64) {
     ensure_ctrl_window();
 
     for (slot, xaml) in apply_list {
-        let new_inj = apply_xaml_to_slot(&slot, &xaml);
+        let (new_inj, in_border) = apply_xaml_to_slot(&slot, &xaml);
         let _ = with_state(|st| {
             if let Some(s) = st
                 .slots
@@ -441,6 +482,7 @@ fn scan_handle_for_start_slots(diag: *mut c_void, root_handle: u64) {
                 .find(|s| s.icon_identity == slot.icon_identity)
             {
                 s.injected_ui = new_inj;
+                s.injected_in_border = in_border;
             }
         });
     }
@@ -454,7 +496,7 @@ fn apply_all_slots(owner_pid: u32, xaml: &str) {
     })
     .unwrap_or_default();
     for slot in snapshot {
-        let new_inj = apply_xaml_to_slot(&slot, xaml);
+        let (new_inj, in_border) = apply_xaml_to_slot(&slot, xaml);
         let _ = with_state(|st| {
             if let Some(s) = st
                 .slots
@@ -462,18 +504,19 @@ fn apply_all_slots(owner_pid: u32, xaml: &str) {
                 .find(|s| s.icon_identity == slot.icon_identity)
             {
                 s.injected_ui = new_inj;
+                s.injected_in_border = in_border;
             }
         });
     }
 }
 
-fn restore_all_slots() {
+fn restore_icon_slots_only() {
     let snapshot = with_state(|st| {
         st.current_xaml = None;
-        st.owner_pid = 0;
         let out = st.slots.clone();
         for s in &mut st.slots {
             s.injected_ui = None;
+            s.injected_in_border = false;
         }
         out
     })
@@ -486,6 +529,14 @@ fn restore_all_slots() {
         }
         set_native_icon_visible(slot.icon_ptr as *mut c_void, true);
     }
+}
+
+fn restore_all_slots() {
+    shell_hook::remove_hooks();
+    let _ = with_state(|st| {
+        st.owner_pid = 0;
+    });
+    restore_icon_slots_only();
 }
 
 fn is_pid_alive(pid: u32) -> bool {
@@ -585,7 +636,7 @@ unsafe extern "system" fn ctrl_wnd_proc(
                     LRESULT(0)
                 }
                 CMD_RESTORE => {
-                    restore_all_slots();
+                    restore_icon_slots_only();
                     LRESULT(1)
                 }
                 CMD_PING => {
@@ -596,6 +647,42 @@ unsafe extern "system" fn ctrl_wnd_proc(
                         PING_READY_NO_SLOT
                     })
                 }
+                CMD_SET_SHELL_INTERCEPT => {
+                    if cds.lpData.is_null() || cds.cbData < 14 {
+                        return LRESULT(0);
+                    }
+                    let bytes = unsafe {
+                        std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize)
+                    };
+                    let pid = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    let target = i64::from_le_bytes([
+                        bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10],
+                        bytes[11],
+                    ]);
+                    let intercept_win = bytes[12] != 0;
+                    let intercept_search = bytes[13] != 0;
+                    let _ = with_state(|st| {
+                        if pid != 0 {
+                            st.owner_pid = pid;
+                        }
+                    });
+                    let hinst = HINSTANCE(DLL_INSTANCE.load(Ordering::Acquire) as *mut c_void);
+                    shell_hook::set_intercept(
+                        hinst,
+                        pid,
+                        target as isize,
+                        intercept_win,
+                        intercept_search,
+                    );
+                    LRESULT(1)
+                }
+                CMD_PING_SHELL => {
+                    let mut bits = shell_hook::status_bits();
+                    if with_state(|st| !st.slots.is_empty()).unwrap_or(false) {
+                        bits |= 1;
+                    }
+                    LRESULT(bits)
+                }
                 _ => LRESULT(0),
             }
         }
@@ -604,15 +691,31 @@ unsafe extern "system" fn ctrl_wnd_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_WATCHDOG => {
-            let pid = with_state(|st| st.current_xaml.is_some().then_some(st.owner_pid))
-                .flatten()
-                .unwrap_or(0);
+            let (pid, active_slots) = with_state(|st| {
+                let slots = if st.current_xaml.is_some() {
+                    st.slots.clone()
+                } else {
+                    Vec::new()
+                };
+                (st.owner_pid, slots)
+            })
+            .unwrap_or((0, Vec::new()));
             if pid != 0 && !is_pid_alive(pid) {
                 restore_all_slots();
+            } else {
+                for slot in active_slots {
+                    // Only hide the native icon when our replacement XAML is actually mounted.
+                    if slot.injected_ui.is_some() {
+                        set_native_icon_visible(slot.icon_ptr as *mut c_void, false);
+                    } else {
+                        set_native_icon_visible(slot.icon_ptr as *mut c_void, true);
+                    }
+                }
             }
             LRESULT(0)
         }
         WM_DESTROY => {
+            shell_hook::remove_hooks();
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_WATCHDOG) };
             CTRL_HWND.store(0, Ordering::Release);
             LRESULT(0)

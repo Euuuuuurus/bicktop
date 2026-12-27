@@ -23,9 +23,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HGDIOBJ,
     SelectObject,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, TreeScope_Descendants};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EnumChildWindows, FindWindowW, GetClassNameW,
@@ -46,8 +44,8 @@ pub(super) mod taskbar_backdrop;
 mod taskbar_tap;
 use super::taskbar_icon::{StartIconSpec, render_start_icon_bgra};
 use taskbar_appearance::{
-    apply_taskbar_appearance_policy, is_fullscreen_active, system_uses_light_taskbar,
-    taskbar_is_left_aligned,
+    apply_taskbar_appearance_policy, is_fullscreen_active, locate_start_button_via_uia,
+    system_uses_light_taskbar, taskbar_is_left_aligned,
 };
 use taskbar_backdrop::{
     BackdropPatch, DetectedIconGeometry, build_seamless_backdrop, capture_screen_rect_bgra,
@@ -117,14 +115,26 @@ fn resolve_icon_rgb(
 
 pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
     let start_button_enabled = settings.taskbar_start_button_enabled;
+    let intercept_win =
+        settings.run_mode == bicktop_core::RunMode::Start && settings.start_win_key_enabled;
     let appearance = settings.taskbar_appearance;
-    let should_keepalive = start_button_enabled || appearance != TaskbarAppearance::System;
+    let should_keepalive =
+        start_button_enabled || intercept_win || appearance != TaskbarAppearance::System;
     sync_keepalive_timer(main_hwnd, should_keepalive);
     apply_taskbar_appearance(appearance);
 
+    let tap_state = if start_button_enabled || intercept_win {
+        taskbar_tap::ensure_tap_attached()
+    } else {
+        None
+    };
+    if let Some((tap_hwnd, _)) = tap_state {
+        taskbar_tap::sync_shell_intercept(tap_hwnd, main_hwnd, intercept_win, false);
+    }
+
     if !start_button_enabled || is_fullscreen_active() {
         taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default());
-        if let Some(tap) = taskbar_tap::find_tap_hwnd() {
+        if !start_button_enabled && let Some((tap, _)) = tap_state {
             let _ = taskbar_tap::tap_restore(tap);
         }
         restore_hidden_start_hwnd();
@@ -159,7 +169,7 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
     // Preferred path on Windows 11 XAML taskbars: true in-tree icon replacement
     // via bicktop_tap.dll + zero-overlay WH_MOUSE_LL click hook (zero flicker!).
     if start_child_hwnd == 0
-        && let Some((tap_hwnd, hooked)) = taskbar_tap::ensure_tap_attached()
+        && let Some((tap_hwnd, hooked)) = tap_state
         && hooked
     {
         hide_overlay();
@@ -326,6 +336,7 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
 pub(super) fn destroy_taskbar_host() {
     taskbar_tap::sync_mouse_click_hook(false, HWND::default(), RECT::default());
     if let Some(tap) = taskbar_tap::find_tap_hwnd() {
+        taskbar_tap::sync_shell_intercept(tap, HWND::default(), false, false);
         let _ = taskbar_tap::tap_restore(tap);
     }
     taskbar_tap::clear_cached_xaml();
@@ -701,11 +712,11 @@ fn locate_start_button() -> Option<(RECT, RECT, isize)> {
         (poll, h.cached_uia_rect)
     });
     let uia_rect = if need_uia {
-        let fresh = locate_start_button_via_uia(tray);
-        if let Some(r) = fresh {
+        let fresh_start = locate_start_button_via_uia(tray);
+        if let Some(r) = fresh_start {
             HOST.with(|s| s.borrow_mut().cached_uia_rect = Some(r));
         }
-        fresh.or(cached)
+        fresh_start.or(cached)
     } else {
         cached
     };
@@ -745,35 +756,6 @@ unsafe extern "system" fn find_start_child(hwnd: HWND, _lparam: LPARAM) -> BOOL 
         }
     }
     BOOL(1)
-}
-
-fn locate_start_button_via_uia(tray: HWND) -> Option<RECT> {
-    let automation: IUIAutomation =
-        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()?;
-    let element = unsafe { automation.ElementFromHandle(tray) }.ok()?;
-    let cond = unsafe { automation.CreateTrueCondition() }.ok()?;
-    let found = unsafe { element.FindAll(TreeScope_Descendants, &cond) }.ok()?;
-    let count = unsafe { found.Length() }.ok()?;
-    for i in 0..count.min(64) {
-        let Ok(item) = (unsafe { found.GetElement(i) }) else {
-            continue;
-        };
-        let auto_id = unsafe { item.CurrentAutomationId() }
-            .map(|b| String::from_utf16_lossy(&b))
-            .unwrap_or_default();
-        let class_name = unsafe { item.CurrentClassName() }
-            .map(|b| String::from_utf16_lossy(&b))
-            .unwrap_or_default();
-        if auto_id == "StartButton" || class_name.eq_ignore_ascii_case("Start") {
-            let Ok(rect) = (unsafe { item.CurrentBoundingRectangle() }) else {
-                continue;
-            };
-            if rect.right > rect.left && rect.bottom > rect.top {
-                return Some(rect);
-            }
-        }
-    }
-    None
 }
 
 fn apply_taskbar_appearance(appearance: TaskbarAppearance) {

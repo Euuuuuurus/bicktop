@@ -9,16 +9,17 @@ use crate::xaml_abi::*;
 pub(crate) struct StartSlot {
     /// COM `IUnknown*` identity pointer for deduplication (not owned).
     pub icon_identity: usize,
-    /// Owned `IPanel*` (`AddRef`'d).
+    /// Owned `IPanel*` (`AddRef`'d) — immediate panel hosting `Icon`.
     pub panel_ptr: usize,
-    /// Optional owned `IBorder*` for `Border#BackgroundElement` when empty.
-    /// Placing our `<Viewbox>` as its `Child` guarantees dead-center alignment
-    /// inside Win11's native hover pill with zero horizontal drift.
+    /// Optional owned `IBorder*` for sibling `Border#BackgroundElement` only
+    /// when it is empty, visible, and fully opaque (`Opacity >= 0.99`).
     pub border_ptr: Option<usize>,
     /// Owned `IUIElement*` (`AddRef`'d).
     pub icon_ptr: usize,
     /// Owned injected `IUIElement*` (`AddRef`'d).
     pub injected_ui: Option<usize>,
+    /// Whether `injected_ui` was placed inside `border_ptr` (true) or `panel_ptr` (false).
+    pub injected_in_border: bool,
 }
 
 /// Scans the visual subtree rooted at `root_handle` for StartButton icon slots.
@@ -31,7 +32,7 @@ pub(crate) fn scan_root(diag: *mut c_void, root_handle: u64) -> Vec<StartSlot> {
         return Vec::new();
     };
     let mut found = Vec::new();
-    let mut budget = 4000_u32;
+    let mut budget = 6_000_u32;
     walk_subtree(
         vth,
         insp,
@@ -47,6 +48,31 @@ pub(crate) fn scan_root(diag: *mut c_void, root_handle: u64) -> Vec<StartSlot> {
     found
 }
 
+fn try_capture_opaque_border(insp: *mut c_void) -> Option<*mut c_void> {
+    let border = unsafe { com_query_interface(insp, &IID_IBORDER) }?;
+    if let Some(existing) = unsafe { border_get_child(border) } {
+        unsafe {
+            com_release(existing);
+            com_release(border);
+        }
+        return None;
+    }
+    let Some(ui) = (unsafe { com_query_interface(insp, &IID_IUIELEMENT) }) else {
+        unsafe { com_release(border) };
+        return None;
+    };
+    let vis = unsafe { ui_get_visibility(ui) };
+    let opacity = unsafe { ui_get_opacity(ui) };
+    unsafe { com_release(ui) };
+    // Never place our icon inside a faded hover-pill Border (Opacity 0 in Normal state).
+    if vis == VISIBILITY_VISIBLE && opacity >= 0.99 {
+        Some(border)
+    } else {
+        unsafe { com_release(border) };
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn walk_subtree(
     vth: *mut c_void,
@@ -58,7 +84,7 @@ fn walk_subtree(
     budget: &mut u32,
     found: &mut Vec<StartSlot>,
 ) {
-    if depth > 32 || *budget == 0 || insp.is_null() {
+    if depth > 48 || *budget == 0 || insp.is_null() {
         return;
     }
     *budget -= 1;
@@ -94,17 +120,10 @@ fn walk_subtree(
             next_panel = panel;
         }
         if name == "BackgroundElement"
-            && let Some(border) = unsafe { com_query_interface(insp, &IID_IBORDER) }
+            && let Some(border) = try_capture_opaque_border(insp)
         {
-            if let Some(existing) = unsafe { border_get_child(border) } {
-                unsafe {
-                    com_release(existing);
-                    com_release(border);
-                }
-            } else {
-                owned_border = border;
-                next_border = border;
-            }
+            owned_border = border;
+            next_border = border;
         }
         let is_icon = name == "Icon" || class_name.contains("AnimatedVisualPlayer");
         if is_icon && !next_panel.is_null() {
@@ -130,6 +149,7 @@ fn walk_subtree(
                     border_ptr,
                     icon_ptr: icon_ui as usize,
                     injected_ui: None,
+                    injected_in_border: false,
                 });
             }
             if !owned_border.is_null() {
@@ -144,7 +164,30 @@ fn walk_subtree(
 
     if let Some(dep) = unsafe { com_query_interface(insp, &IID_IDEPENDENCY_OBJECT) } {
         let count = unsafe { vth_children_count(vth, dep) };
-        for i in 0..count.min(96) {
+        let child_limit = count.min(96);
+        // Track a sibling opaque BackgroundElement when scanning a panel inside StartButton.
+        let mut sibling_border: *mut c_void = ptr::null_mut();
+        if now_inside_start && !owned_panel.is_null() {
+            for i in 0..child_limit {
+                if let Some(child) = unsafe { vth_get_child(vth, dep, i) } {
+                    let cname = unsafe { framework_element_name(child) };
+                    if cname == "BackgroundElement"
+                        && let Some(border) = try_capture_opaque_border(child)
+                    {
+                        sibling_border = border;
+                        unsafe { com_release(child) };
+                        break;
+                    }
+                    unsafe { com_release(child) };
+                }
+            }
+        }
+        let pass_border = if !sibling_border.is_null() {
+            sibling_border
+        } else {
+            next_border
+        };
+        for i in 0..child_limit {
             if *budget == 0 {
                 break;
             }
@@ -154,13 +197,16 @@ fn walk_subtree(
                     child,
                     now_inside_start,
                     next_panel,
-                    next_border,
+                    pass_border,
                     depth + 1,
                     budget,
                     found,
                 );
                 unsafe { com_release(child) };
             }
+        }
+        if !sibling_border.is_null() {
+            unsafe { com_release(sibling_border) };
         }
         unsafe { com_release(dep) };
     }
@@ -174,7 +220,9 @@ fn walk_subtree(
 }
 
 pub(crate) fn remove_injected_from_slot(slot: &StartSlot, injected: *mut c_void) {
-    if let Some(border) = slot.border_ptr {
+    if slot.injected_in_border
+        && let Some(border) = slot.border_ptr
+    {
         let _ = unsafe { border_put_child(border as *mut c_void, ptr::null_mut()) };
         return;
     }
@@ -195,7 +243,7 @@ pub(crate) fn set_native_icon_visible(icon_ptr: *mut c_void, visible: bool) {
     let _ = unsafe { ui_put_opacity(icon_ptr, opacity) };
 }
 
-pub(crate) fn apply_xaml_to_slot(slot: &StartSlot, xaml: &str) -> Option<usize> {
+pub(crate) fn apply_xaml_to_slot(slot: &StartSlot, xaml: &str) -> (Option<usize>, bool) {
     let panel = slot.panel_ptr as *mut c_void;
     let icon = slot.icon_ptr as *mut c_void;
     if let Some(old_ptr) = slot.injected_ui {
@@ -205,23 +253,51 @@ pub(crate) fn apply_xaml_to_slot(slot: &StartSlot, xaml: &str) -> Option<usize> 
     }
     let Some(new_ui) = (unsafe { xaml_reader_load(xaml) }) else {
         set_native_icon_visible(icon, true);
-        return None;
+        return (None, false);
     };
-    let placed = if let Some(border) = slot.border_ptr {
-        unsafe { border_put_child(border as *mut c_void, new_ui) }.is_ok()
-    } else if let Some(children) = unsafe { panel_get_children(panel) } {
-        let ok = unsafe { vec_append(children, new_ui) }.is_ok();
+    let mut in_border = false;
+    let mut placed = false;
+
+    // Prefer direct insertion into Icon's parent Panel (always visible at Opacity 1.0).
+    // Copy Grid row/column metadata so it sits at the exact center cell of Icon.
+    unsafe { grid_copy_cell_position(icon, new_ui) };
+    if let Some(children) = unsafe { panel_get_children(panel) } {
+        placed = unsafe { vec_append(children, new_ui) }.is_ok();
         unsafe { com_release(children) };
-        ok
-    } else {
-        false
-    };
+        if placed {
+            if let Some(panel_ui) = unsafe { com_query_interface(panel, &IID_IUIELEMENT) } {
+                unsafe {
+                    ui_update_layout(panel_ui);
+                    com_release(panel_ui);
+                }
+            }
+            let (aw, ah) = unsafe { fe_actual_size(new_ui) };
+            // If the parent panel collapsed our element to 0x0, try the opaque border fallback.
+            if (aw < 1.0 || ah < 1.0)
+                && let Some(border) = slot.border_ptr
+            {
+                if let Some(children) = unsafe { panel_get_children(panel) } {
+                    let _ = unsafe { vec_remove_item(children, new_ui) };
+                    unsafe { com_release(children) };
+                }
+                placed = unsafe { border_put_child(border as *mut c_void, new_ui) }.is_ok();
+                in_border = placed;
+            }
+        }
+    }
+    if !placed && let Some(border) = slot.border_ptr {
+        placed = unsafe { border_put_child(border as *mut c_void, new_ui) }.is_ok();
+        in_border = placed;
+    }
+
     if placed {
+        let _ = unsafe { ui_put_visibility(new_ui, VISIBILITY_VISIBLE) };
+        let _ = unsafe { ui_put_opacity(new_ui, 1.0) };
         set_native_icon_visible(icon, false);
-        Some(new_ui as usize)
+        (Some(new_ui as usize), in_border)
     } else {
         unsafe { com_release(new_ui) };
         set_native_icon_visible(icon, true);
-        None
+        (None, false)
     }
 }

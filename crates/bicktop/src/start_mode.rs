@@ -313,6 +313,31 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         }
         return LRESULT(1);
     }
+    // Intercept lone Ctrl+Esc (never touch Ctrl+Shift+Esc for Task Manager).
+    if event.vkCode == 0x1B && WIN_PENDING.load(Ordering::Acquire) == WIN_PENDING_NONE {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
+        };
+        let ctrl = unsafe { GetAsyncKeyState(i32::from(VK_CONTROL.0)) } < 0;
+        let shift = unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) } < 0;
+        let alt = unsafe { GetAsyncKeyState(i32::from(VK_MENU.0)) } < 0;
+        if ctrl && !shift && !alt {
+            if !is_key_up {
+                let target = HOOK_TARGET.load(Ordering::Acquire);
+                if target != 0 {
+                    let _ = unsafe {
+                        PostMessageW(
+                            Some(HWND(target as *mut _)),
+                            crate::window::WM_APP_START_TOGGLE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        )
+                    };
+                }
+            }
+            return LRESULT(1);
+        }
+    }
     if !is_key_up && WIN_PENDING.load(Ordering::Acquire) != WIN_PENDING_NONE {
         let pending = WIN_PENDING.swap(WIN_PENDING_COMBO, Ordering::AcqRel);
         if pending != WIN_PENDING_COMBO {

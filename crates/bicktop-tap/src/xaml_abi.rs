@@ -20,8 +20,12 @@ pub const IID_IOBJECT_WITH_SITE: GUID = GUID::from_u128(0xFC48_01A3_2BA9_11CF_A2
 
 pub const IID_IVISUAL_TREE_SERVICE_CALLBACK: GUID =
     GUID::from_u128(0xAA7A_8931_80E4_4FEC_8F3B_553F_87B4_966E);
+pub const IID_IVISUAL_TREE_SERVICE_CALLBACK2: GUID =
+    GUID::from_u128(0xBAD9_EB88_AE77_4397_B948_5FA2_DB0A_19EA);
 pub const IID_IVISUAL_TREE_SERVICE: GUID =
     GUID::from_u128(0xA593_B11A_D17F_48BB_8F66_8391_0731_C8A5);
+pub const IID_IVISUAL_TREE_SERVICE3: GUID =
+    GUID::from_u128(0x0E79_C6E0_85A0_4BE8_B41A_655C_F1FD_19BD);
 pub const IID_IXAML_DIAGNOSTICS: GUID = GUID::from_u128(0x18C9_E2B6_3F43_4116_9F2B_FF93_5D77_70D2);
 
 pub const IID_IXAML_READER_STATICS: GUID =
@@ -35,6 +39,7 @@ pub const IID_IVISUAL_TREE_HELPER_STATICS: GUID =
 pub const IID_IUIELEMENT: GUID = GUID::from_u128(0x676D_0BE9_B65C_41C6_BA40_58CF_87F2_01C1);
 pub const IID_IPANEL: GUID = GUID::from_u128(0xA50A_4BBD_8361_469C_90DA_E9A4_0C74_74DF);
 pub const IID_IBORDER: GUID = GUID::from_u128(0x797C_4539_45BD_4633_A044_BFB0_2EF5_170F);
+pub const IID_IGRID_STATICS: GUID = GUID::from_u128(0x64FE_2E9F_F951_42B6_A9CE_BB17_9AF1_1595);
 
 pub const CLASS_E_CLASSNOTAVAILABLE: HRESULT = HRESULT(0x8004_0111_u32 as i32);
 pub const E_NOINTERFACE: HRESULT = HRESULT(0x8000_4002_u32 as i32);
@@ -141,6 +146,52 @@ pub unsafe fn vts_unadvise(vts: *mut c_void, callback: *mut c_void) -> HRESULT {
     unsafe { f(vts, callback) }
 }
 
+/// Calls `IXamlDiagnostics::HitTest` (slot 8) and returns matching instance handles.
+pub unsafe fn diag_hit_test(diag: *mut c_void, rect: windows::Win32::Foundation::RECT) -> Vec<u64> {
+    if diag.is_null() {
+        return Vec::new();
+    }
+    type HitTestFn = unsafe extern "system" fn(
+        *mut c_void,
+        windows::Win32::Foundation::RECT,
+        *mut u32,
+        *mut *mut u64,
+    ) -> HRESULT;
+    let f: HitTestFn = unsafe { vtbl_slot(diag, 8) };
+    let mut count = 0_u32;
+    let mut handles: *mut u64 = ptr::null_mut();
+    let hr = unsafe { f(diag, rect, &mut count, &mut handles) };
+    let mut out = Vec::new();
+    if hr.is_ok() && !handles.is_null() && count > 0 {
+        let len = (count as usize).min(256);
+        let slice = unsafe { std::slice::from_raw_parts(handles, len) };
+        out.extend_from_slice(slice);
+    }
+    if !handles.is_null() {
+        unsafe {
+            windows::Win32::System::Com::CoTaskMemFree(Some(handles.cast()));
+        }
+    }
+    out
+}
+
+/// Calls `IVisualTreeHelperStatics::GetParent` (slot 12). Caller owns returned ref.
+pub unsafe fn vth_get_parent(vth: *mut c_void, dep: *mut c_void) -> Option<*mut c_void> {
+    if vth.is_null() || dep.is_null() {
+        return None;
+    }
+    type ParentFn =
+        unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> HRESULT;
+    let f: ParentFn = unsafe { vtbl_slot(vth, 12) };
+    let mut out = ptr::null_mut();
+    let hr = unsafe { f(vth, dep, &mut out) };
+    if hr.is_ok() && !out.is_null() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
 /// Calls `IXamlDiagnostics::GetIInspectableFromHandle` (slot 6).
 pub unsafe fn diag_get_inspectable(diag: *mut c_void, handle: u64) -> Option<*mut c_void> {
     if diag.is_null() || handle == 0 {
@@ -227,6 +278,21 @@ pub unsafe fn vth_get_child(vth: *mut c_void, dep: *mut c_void, index: i32) -> O
     }
 }
 
+/// Calls `IUIElement::get_Opacity` (slot 9).
+pub unsafe fn ui_get_opacity(ui: *mut c_void) -> f64 {
+    if ui.is_null() {
+        return 0.0;
+    }
+    type GetOpacityFn = unsafe extern "system" fn(*mut c_void, *mut f64) -> HRESULT;
+    let f: GetOpacityFn = unsafe { vtbl_slot(ui, 9) };
+    let mut out = 0.0_f64;
+    if unsafe { f(ui, &mut out) }.is_ok() {
+        out
+    } else {
+        0.0
+    }
+}
+
 /// Calls `IUIElement::put_Opacity` (slot 10).
 pub unsafe fn ui_put_opacity(ui: *mut c_void, opacity: f64) -> HRESULT {
     if ui.is_null() {
@@ -237,6 +303,21 @@ pub unsafe fn ui_put_opacity(ui: *mut c_void, opacity: f64) -> HRESULT {
     unsafe { f(ui, opacity) }
 }
 
+/// Calls `IUIElement::get_Visibility` (slot 21).
+pub unsafe fn ui_get_visibility(ui: *mut c_void) -> i32 {
+    if ui.is_null() {
+        return VISIBILITY_COLLAPSED;
+    }
+    type GetVisFn = unsafe extern "system" fn(*mut c_void, *mut i32) -> HRESULT;
+    let f: GetVisFn = unsafe { vtbl_slot(ui, 21) };
+    let mut out = VISIBILITY_COLLAPSED;
+    if unsafe { f(ui, &mut out) }.is_ok() {
+        out
+    } else {
+        VISIBILITY_COLLAPSED
+    }
+}
+
 /// Calls `IUIElement::put_Visibility` (slot 22).
 pub unsafe fn ui_put_visibility(ui: *mut c_void, visibility: i32) -> HRESULT {
     if ui.is_null() {
@@ -245,6 +326,91 @@ pub unsafe fn ui_put_visibility(ui: *mut c_void, visibility: i32) -> HRESULT {
     type PutVisFn = unsafe extern "system" fn(*mut c_void, i32) -> HRESULT;
     let f: PutVisFn = unsafe { vtbl_slot(ui, 22) };
     unsafe { f(ui, visibility) }
+}
+
+/// Calls `IUIElement::InvalidateMeasure` (99), `InvalidateArrange` (100), `UpdateLayout` (101).
+pub unsafe fn ui_update_layout(ui: *mut c_void) {
+    if ui.is_null() {
+        return;
+    }
+    type VoidFn = unsafe extern "system" fn(*mut c_void) -> HRESULT;
+    let inv_measure: VoidFn = unsafe { vtbl_slot(ui, 99) };
+    let inv_arrange: VoidFn = unsafe { vtbl_slot(ui, 100) };
+    let update: VoidFn = unsafe { vtbl_slot(ui, 101) };
+    let _ = unsafe { inv_measure(ui) };
+    let _ = unsafe { inv_arrange(ui) };
+    let _ = unsafe { update(ui) };
+}
+
+/// Calls `IFrameworkElement::get_ActualWidth` (13) and `get_ActualHeight` (14).
+pub unsafe fn fe_actual_size(insp: *mut c_void) -> (f64, f64) {
+    let Some(fe) = (unsafe { com_query_interface(insp, &IID_IFRAMEWORK_ELEMENT) }) else {
+        return (0.0, 0.0);
+    };
+    type GetF64Fn = unsafe extern "system" fn(*mut c_void, *mut f64) -> HRESULT;
+    let gw: GetF64Fn = unsafe { vtbl_slot(fe, 13) };
+    let gh: GetF64Fn = unsafe { vtbl_slot(fe, 14) };
+    let mut w = 0.0_f64;
+    let mut h = 0.0_f64;
+    let _ = unsafe { gw(fe, &mut w) };
+    let _ = unsafe { gh(fe, &mut h) };
+    unsafe { com_release(fe) };
+    (w, h)
+}
+
+/// Copies `Grid.Row`, `Grid.Column`, `Grid.RowSpan`, `Grid.ColumnSpan` from `src` to `dst`.
+pub unsafe fn grid_copy_cell_position(src_insp: *mut c_void, dst_insp: *mut c_void) {
+    let Some(src_fe) = (unsafe { com_query_interface(src_insp, &IID_IFRAMEWORK_ELEMENT) }) else {
+        return;
+    };
+    let Some(dst_fe) = (unsafe { com_query_interface(dst_insp, &IID_IFRAMEWORK_ELEMENT) }) else {
+        unsafe { com_release(src_fe) };
+        return;
+    };
+    let class_id = HSTRING::from("Windows.UI.Xaml.Controls.Grid");
+    let Ok(factory): Result<windows_core::IInspectable, _> =
+        (unsafe { RoGetActivationFactory(&class_id) })
+    else {
+        unsafe {
+            com_release(dst_fe);
+            com_release(src_fe);
+        }
+        return;
+    };
+    let factory_raw = unsafe { std::mem::transmute_copy::<_, *mut c_void>(&factory) };
+    if let Some(statics) = unsafe { com_query_interface(factory_raw, &IID_IGRID_STATICS) } {
+        type GetI32Fn = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut i32) -> HRESULT;
+        type SetI32Fn = unsafe extern "system" fn(*mut c_void, *mut c_void, i32) -> HRESULT;
+        let get_row: GetI32Fn = unsafe { vtbl_slot(statics, 7) };
+        let set_row: SetI32Fn = unsafe { vtbl_slot(statics, 8) };
+        let get_col: GetI32Fn = unsafe { vtbl_slot(statics, 10) };
+        let set_col: SetI32Fn = unsafe { vtbl_slot(statics, 11) };
+        let get_rspan: GetI32Fn = unsafe { vtbl_slot(statics, 13) };
+        let set_rspan: SetI32Fn = unsafe { vtbl_slot(statics, 14) };
+        let get_cspan: GetI32Fn = unsafe { vtbl_slot(statics, 16) };
+        let set_cspan: SetI32Fn = unsafe { vtbl_slot(statics, 17) };
+        let mut val = 0_i32;
+        if unsafe { get_row(statics, src_fe, &mut val) }.is_ok() {
+            let _ = unsafe { set_row(statics, dst_fe, val) };
+        }
+        val = 0;
+        if unsafe { get_col(statics, src_fe, &mut val) }.is_ok() {
+            let _ = unsafe { set_col(statics, dst_fe, val) };
+        }
+        val = 1;
+        if unsafe { get_rspan(statics, src_fe, &mut val) }.is_ok() && val > 1 {
+            let _ = unsafe { set_rspan(statics, dst_fe, val) };
+        }
+        val = 1;
+        if unsafe { get_cspan(statics, src_fe, &mut val) }.is_ok() && val > 1 {
+            let _ = unsafe { set_cspan(statics, dst_fe, val) };
+        }
+        unsafe { com_release(statics) };
+    }
+    unsafe {
+        com_release(dst_fe);
+        com_release(src_fe);
+    }
 }
 
 /// Calls `IPanel::get_Children` (slot 6) -> returns `IVector<UIElement>`.
@@ -361,7 +527,19 @@ pub unsafe fn xaml_reader_load(xaml: &str) -> Option<*mut c_void> {
     ui
 }
 
-/// Reads a potentially null BSTR without freeing it (owned by XAML runtime).
+#[link(name = "oleaut32")]
+unsafe extern "system" {
+    fn SysFreeString(bstr: *mut u16);
+}
+
+/// Frees a BSTR owned by the caller (e.g., strings delivered to `OnVisualTreeChange`).
+pub unsafe fn free_bstr(bstr: *mut u16) {
+    if !bstr.is_null() {
+        unsafe { SysFreeString(bstr) };
+    }
+}
+
+/// Reads a potentially null BSTR without freeing it.
 pub unsafe fn bstr_to_string(bstr: *mut u16) -> String {
     if bstr.is_null() {
         return String::new();

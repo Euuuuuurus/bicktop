@@ -187,3 +187,34 @@ unsafe extern "system" fn apply_secondary_taskbar(hwnd: HWND, lparam: LPARAM) ->
     }
     BOOL(1)
 }
+
+pub(super) fn locate_start_button_via_uia(tray: HWND) -> Option<RECT> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, TreeScope_Descendants};
+
+    let automation: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let element = unsafe { automation.ElementFromHandle(tray) }.ok()?;
+    let cond = unsafe { automation.CreateTrueCondition() }.ok()?;
+    let found = unsafe { element.FindAll(TreeScope_Descendants, &cond) }.ok()?;
+    let count = unsafe { found.Length() }.unwrap_or(0);
+    for i in 0..count.min(64) {
+        let Ok(item) = (unsafe { found.GetElement(i) }) else {
+            continue;
+        };
+        let auto_id = unsafe { item.CurrentAutomationId() }
+            .map(|b| String::from_utf16_lossy(&b))
+            .unwrap_or_default();
+        let class_name = unsafe { item.CurrentClassName() }
+            .map(|b| String::from_utf16_lossy(&b))
+            .unwrap_or_default();
+        if (auto_id == "StartButton" || class_name.eq_ignore_ascii_case("Start"))
+            && let Ok(rect) = unsafe { item.CurrentBoundingRectangle() }
+            && rect.right > rect.left
+            && rect.bottom > rect.top
+        {
+            return Some(rect);
+        }
+    }
+    None
+}
