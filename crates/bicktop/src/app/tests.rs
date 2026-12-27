@@ -169,6 +169,21 @@ fn test_app_with_paths(board: TileBoard, settings_path: PathBuf, tiles_path: Pat
         search_results,
         search_selection: None,
         search_scroll_dip: 0.0,
+        search_service: crate::search_service::SearchService::new(),
+        sys_search_history: bicktop_core::RecentSearchHistory::default(),
+        sys_search_category: bicktop_core::SysSearchCategory::All,
+        sys_search_results: bicktop_core::SysSearchResults::default(),
+        sys_search_selected: None,
+        sys_search_hovered_row: None,
+        sys_search_hover_category: None,
+        sys_search_hover_clear_query: false,
+        sys_search_hover_clear_history: false,
+        sys_search_hover_open: false,
+        sys_search_hover_options: false,
+        sys_search_menu_open: false,
+        sys_search_menu_anchor: None,
+        sys_search_menu_hovered: None,
+        sys_search_scroll_dip: 0.0,
         search_panel_height_dip: NAV_SEARCH_INPUT_HEIGHT_DIP
             + NAV_FLYOUT_ROW_GAP_DIP
             + NAV_FLYOUT_PADDING_DIP * 2.0,
@@ -674,7 +689,10 @@ fn scroll_bounds_and_five_rail_items_stay_disjoint() {
     assert_eq!(power.bottom, geometry.rail.bottom);
 
     let expected_panels = [
-        (geometry.search_panel, NAV_SEARCH_WIDTH_DIP),
+        (
+            geometry.search_panel,
+            crate::ui::system_search_layout::SYS_SEARCH_PANEL_WIDTH_DIP,
+        ),
         (geometry.power_panel, bicktop_core::NAV_POWER_WIDTH_DIP),
     ];
     for (panel, width_dip) in expected_panels {

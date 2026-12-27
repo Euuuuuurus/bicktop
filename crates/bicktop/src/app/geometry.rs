@@ -242,6 +242,7 @@ impl UiGeometry {
         (NAV_FLYOUT_PADDING_DIP * self.scale).round().max(0.0) as i32
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub fn nav_power_row_height(&self) -> i32 {
         self.power_menu.row_height
@@ -255,15 +256,14 @@ impl UiGeometry {
     #[must_use]
     pub fn nav_search_input_row(&self) -> windows::Win32::Foundation::RECT {
         let padding = self.nav_panel_padding();
-        let row_height = (NAV_SEARCH_INPUT_HEIGHT_DIP * self.scale).round().max(1.0) as i32;
+        let row_height = (crate::ui::system_search_layout::SYS_SEARCH_INPUT_HEIGHT_DIP * self.scale)
+            .round()
+            .max(1.0) as i32;
         windows::Win32::Foundation::RECT {
             left: self.search_panel.left + padding,
-            top: self
-                .search_panel
-                .bottom
-                .saturating_sub(row_height + padding),
+            top: self.search_panel.top + padding,
             right: (self.search_panel.right - padding).max(self.search_panel.left + padding),
-            bottom: self.search_panel.bottom.saturating_sub(padding),
+            bottom: self.search_panel.top + padding + row_height,
         }
     }
 
@@ -305,6 +305,7 @@ impl UiGeometry {
         })
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub fn nav_panel_row_height(&self, panel: NavPanel) -> i32 {
         match panel {
@@ -314,6 +315,7 @@ impl UiGeometry {
         }
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub fn nav_panel_content_height(&self, panel: NavPanel, row_count: usize) -> f32 {
         if self.nav_panel_content_viewport(panel).is_none() {
@@ -328,6 +330,7 @@ impl UiGeometry {
         }
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub fn nav_panel_max_scroll_dip(&self, panel: NavPanel, row_count: usize) -> f32 {
         let Some(content) = self.nav_panel_content_viewport(panel) else {
@@ -438,18 +441,28 @@ pub fn compute_geometry_with_gaps(
     let power_button = rail_layout.item_rect(RailItem::Power);
 
     let panel_left = rail_width.min(width);
-    let panel_right = |width_dip: f32| {
+    let _panel_right = |width_dip: f32| {
         panel_left
             .saturating_add((width_dip * scale).round().max(1.0) as i32)
             .min(width)
             .max(panel_left)
     };
     let work_bottom = work_area_bottom.clamp(0, height);
-    let search_right = panel_right(NAV_SEARCH_WIDTH_DIP);
-    let search_input_height = (NAV_SEARCH_INPUT_HEIGHT_DIP * scale).round().max(1.0) as i32;
+    let search_width_px = (crate::ui::system_search_layout::SYS_SEARCH_PANEL_WIDTH_DIP * scale)
+        .round()
+        .max(1.0) as i32;
+    let search_right = panel_left
+        .saturating_add(search_width_px)
+        .min(width)
+        .max(panel_left);
+    let avail_h = work_area_height.max(work_bottom).max(1) as f32;
+    let search_height_px = (crate::ui::system_search_layout::SYS_SEARCH_PANEL_HEIGHT_DIP * scale)
+        .min(avail_h * 0.90)
+        .max(240.0 * scale)
+        .round() as i32;
     let search_panel = windows::Win32::Foundation::RECT {
         left: panel_left,
-        top: work_bottom.saturating_sub(search_input_height).max(0),
+        top: work_bottom.saturating_sub(search_height_px).max(0),
         right: search_right,
         bottom: work_bottom,
     };

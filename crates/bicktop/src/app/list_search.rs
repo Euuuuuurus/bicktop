@@ -94,7 +94,7 @@ impl App {
         }
     }
 
-    pub(super) fn refresh_list_model(&mut self) {
+    pub(crate) fn refresh_list_model(&mut self) {
         self.list_model = build_list_view(
             &self.tile_board,
             self.settings.list_sort_mode,

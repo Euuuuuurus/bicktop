@@ -53,6 +53,9 @@ impl App {
         self.pressed_rail_item = None;
         self.hovered_search_row = None;
         self.pressed_search_row = None;
+        self.sys_search_menu_open = false;
+        self.sys_search_menu_anchor = None;
+        self.sys_search_menu_hovered = None;
         self.hovered_power_row = None;
         self.pressed_power_row = None;
         self.shell_focus_target = ShellFocusTarget::Canvas;
@@ -82,13 +85,10 @@ impl App {
             self.settings_open_requested = true;
             return true;
         }
-        if item == RailItem::Search {
-            self.request_windows_search();
-            return true;
-        }
         let panel = match item {
+            RailItem::Search => NavPanel::Search,
             RailItem::Power => NavPanel::Power,
-            RailItem::Search | RailItem::Settings | RailItem::Tiles | RailItem::List => {
+            RailItem::Settings | RailItem::Tiles | RailItem::List => {
                 return true;
             }
         };
@@ -100,6 +100,7 @@ impl App {
         true
     }
 
+    #[allow(dead_code)]
     pub fn request_windows_search(&mut self) {
         self.close_context_menu();
         self.close_list_popups();
@@ -125,6 +126,11 @@ impl App {
         match panel {
             NavPanel::Search => {
                 self.shell_focus_target = ShellFocusTarget::SearchInput;
+                self.sys_search_menu_open = false;
+                self.sys_search_menu_anchor = None;
+                self.sys_search_menu_hovered = None;
+                self.sys_search_scroll_dip = 0.0;
+                self.refresh_system_search();
                 self.refresh_search_results();
                 self.resize_search_panel_to_content();
                 self.search_scroll_dip = 0.0;
@@ -212,13 +218,15 @@ impl App {
         false
     }
 
-    /// Redirects typing on the tile canvas to the native Windows Start search.
+    /// Opens Bicktop's integrated system search and inserts the typed UTF-16 unit.
     pub fn begin_search_with_utf16(&mut self, unit: u16) -> bool {
         if (0x0000..=0x001f).contains(&unit) || unit == 0x007f {
             return false;
         }
-        self.request_windows_search();
-        true
+        if self.nav_panel != NavPanel::Search {
+            self.open_nav_panel(NavPanel::Search);
+        }
+        self.search_input_utf16(unit)
     }
 
     pub fn search_input_utf16(&mut self, unit: u16) -> bool {
@@ -227,6 +235,10 @@ impl App {
         }
         self.shell_focus_target = ShellFocusTarget::SearchInput;
         if self.search_input.push_utf16(unit) {
+            self.sys_search_selected = Some(0);
+            self.sys_search_scroll_dip = 0.0;
+            self.sys_search_menu_open = false;
+            self.refresh_system_search();
             self.refresh_search_results();
             self.ensure_search_selection_visible();
             true
@@ -239,6 +251,9 @@ impl App {
         if self.nav_panel != NavPanel::Search || !self.search_input.backspace() {
             return false;
         }
+        self.sys_search_selected = None;
+        self.sys_search_scroll_dip = 0.0;
+        self.refresh_system_search();
         self.refresh_search_results();
         self.ensure_search_selection_visible();
         true
@@ -248,6 +263,9 @@ impl App {
         if self.nav_panel != NavPanel::Search || !self.search_input.clear() {
             return false;
         }
+        self.sys_search_selected = None;
+        self.sys_search_scroll_dip = 0.0;
+        self.refresh_system_search();
         self.refresh_search_results();
         self.search_scroll_dip = 0.0;
         true
@@ -301,7 +319,7 @@ impl App {
     }
 
     pub fn open_start_search(&mut self) {
-        self.request_windows_search();
+        self.open_nav_panel(NavPanel::Search);
     }
 
     pub(super) fn execute_power_row(&mut self, row_index: usize) -> bool {
@@ -356,6 +374,18 @@ impl App {
             return false;
         }
         let panel = self.nav_panel;
+        if panel == NavPanel::Search {
+            if self.handle_sys_search_lbutton_down(x, y) {
+                return true;
+            }
+            let starts_on_canvas_target = self.run_mode == RunMode::Start
+                && match self.view_mode {
+                    ViewMode::Tiles => self.tile_at(x, y).is_some(),
+                    ViewMode::List => self.list_entry_at(x, y).is_some(),
+                };
+            let _ = self.close_nav_panel();
+            return !starts_on_canvas_target;
+        }
         if !geometry.nav_panel_contains(panel, x, y) {
             let starts_on_canvas_target = self.run_mode == RunMode::Start
                 && match self.view_mode {
@@ -421,6 +451,9 @@ impl App {
         self.hovered_rail_item = geometry.rail_item_at(x, y);
         if self.nav_panel.is_open() {
             let panel = self.nav_panel;
+            if panel == NavPanel::Search {
+                return self.handle_sys_search_pointer_move(x, y);
+            }
             let row = if geometry.nav_panel_contains(panel, x, y) {
                 self.panel_row_at_pointer(panel, x, y)
             } else {
@@ -439,6 +472,9 @@ impl App {
         let panel = self.nav_panel;
         if !panel.is_open() {
             return false;
+        }
+        if panel == NavPanel::Search {
+            return self.handle_sys_search_key(key);
         }
         if key == VK_ESCAPE.0 {
             let _ = self.close_nav_panel();
@@ -520,6 +556,9 @@ impl App {
         self.pressed_rail_item = None;
         self.hovered_search_row = None;
         self.pressed_search_row = None;
+        self.sys_search_menu_open = false;
+        self.sys_search_menu_anchor = None;
+        self.sys_search_menu_hovered = None;
         self.hovered_power_row = None;
         self.pressed_power_row = None;
         self.hovered_list_tile = None;
@@ -534,7 +573,7 @@ impl App {
     }
 }
 
-pub(super) fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
+pub(crate) fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,

@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{GUID, HRESULT, PCWSTR, s, w};
 
-use super::super::WM_APP_START_TOGGLE;
+use super::super::{WM_APP_OPEN_SEARCH, WM_APP_START_TOGGLE};
 
 const CLSID_BICKTOP_TAP: GUID = GUID::from_u128(0x7B51_F2A8_4C3E_49E1_B8C2_9A4E_1D60_F311);
 const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v7");
@@ -49,10 +49,15 @@ static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static HOOK_ENABLED: AtomicBool = AtomicBool::new(false);
 static HOOK_MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static START_DOWN_SWALLOWED: AtomicBool = AtomicBool::new(false);
+static SEARCH_DOWN_SWALLOWED: AtomicBool = AtomicBool::new(false);
 static START_RECT_L: AtomicI32 = AtomicI32::new(0);
 static START_RECT_T: AtomicI32 = AtomicI32::new(0);
 static START_RECT_R: AtomicI32 = AtomicI32::new(0);
 static START_RECT_B: AtomicI32 = AtomicI32::new(0);
+static SEARCH_RECT_L: AtomicI32 = AtomicI32::new(0);
+static SEARCH_RECT_T: AtomicI32 = AtomicI32::new(0);
+static SEARCH_RECT_R: AtomicI32 = AtomicI32::new(0);
+static SEARCH_RECT_B: AtomicI32 = AtomicI32::new(0);
 
 std::thread_local! {
     static LAST_ATTACH_FAIL: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
@@ -331,11 +336,27 @@ pub(crate) fn ensure_tap_attached() -> Option<(HWND, bool)> {
 // Zero-overlay WH_MOUSE_LL left-click interceptor for StartButton
 // ---------------------------------------------------------------------------
 
-pub(crate) fn sync_mouse_click_hook(enabled: bool, main_hwnd: HWND, start_rect: RECT) {
+pub(crate) fn sync_mouse_click_hook(
+    enabled: bool,
+    main_hwnd: HWND,
+    start_rect: RECT,
+    search_rect: Option<RECT>,
+) {
     START_RECT_L.store(start_rect.left, Ordering::Relaxed);
     START_RECT_T.store(start_rect.top, Ordering::Relaxed);
     START_RECT_R.store(start_rect.right, Ordering::Relaxed);
     START_RECT_B.store(start_rect.bottom, Ordering::Relaxed);
+    if let Some(sr) = search_rect {
+        SEARCH_RECT_L.store(sr.left, Ordering::Relaxed);
+        SEARCH_RECT_T.store(sr.top, Ordering::Relaxed);
+        SEARCH_RECT_R.store(sr.right, Ordering::Relaxed);
+        SEARCH_RECT_B.store(sr.bottom, Ordering::Relaxed);
+    } else {
+        SEARCH_RECT_L.store(0, Ordering::Relaxed);
+        SEARCH_RECT_T.store(0, Ordering::Relaxed);
+        SEARCH_RECT_R.store(0, Ordering::Relaxed);
+        SEARCH_RECT_B.store(0, Ordering::Relaxed);
+    }
     HOOK_MAIN_HWND.store(main_hwnd.0 as isize, Ordering::Release);
     HOOK_ENABLED.store(enabled, Ordering::Release);
 
@@ -354,6 +375,7 @@ pub(crate) fn sync_mouse_click_hook(enabled: bool, main_hwnd: HWND, start_rect: 
         }
     } else if !enabled && existing != 0 {
         START_DOWN_SWALLOWED.store(false, Ordering::Release);
+        SEARCH_DOWN_SWALLOWED.store(false, Ordering::Release);
         let prev = HOOK_HANDLE.swap(0, Ordering::AcqRel);
         if prev != 0 {
             let _ = unsafe { UnhookWindowsHookEx(HHOOK(prev as *mut c_void)) };
@@ -394,8 +416,18 @@ unsafe extern "system" fn low_level_mouse_proc(
                     && pt.x < START_RECT_R.load(Ordering::Relaxed)
                     && pt.y >= START_RECT_T.load(Ordering::Relaxed)
                     && pt.y < START_RECT_B.load(Ordering::Relaxed);
-                if in_start && point_on_taskbar(pt) {
-                    START_DOWN_SWALLOWED.store(true, Ordering::Release);
+                let sr_r = SEARCH_RECT_R.load(Ordering::Relaxed);
+                let in_search = sr_r > SEARCH_RECT_L.load(Ordering::Relaxed)
+                    && pt.x >= SEARCH_RECT_L.load(Ordering::Relaxed)
+                    && pt.x < sr_r
+                    && pt.y >= SEARCH_RECT_T.load(Ordering::Relaxed)
+                    && pt.y < SEARCH_RECT_B.load(Ordering::Relaxed);
+                if (in_start || in_search) && point_on_taskbar(pt) {
+                    if in_start {
+                        START_DOWN_SWALLOWED.store(true, Ordering::Release);
+                    } else {
+                        SEARCH_DOWN_SWALLOWED.store(true, Ordering::Release);
+                    }
                     return LRESULT(1);
                 }
             } else if START_DOWN_SWALLOWED.swap(false, Ordering::AcqRel) {
@@ -405,6 +437,19 @@ unsafe extern "system" fn low_level_mouse_proc(
                         PostMessageW(
                             Some(HWND(main as *mut c_void)),
                             WM_APP_START_TOGGLE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        )
+                    };
+                }
+                return LRESULT(1);
+            } else if SEARCH_DOWN_SWALLOWED.swap(false, Ordering::AcqRel) {
+                let main = HOOK_MAIN_HWND.load(Ordering::Acquire);
+                if main != 0 {
+                    let _ = unsafe {
+                        PostMessageW(
+                            Some(HWND(main as *mut c_void)),
+                            WM_APP_OPEN_SEARCH,
                             WPARAM(0),
                             LPARAM(0),
                         )

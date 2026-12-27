@@ -16,6 +16,8 @@ pub mod search;
 pub mod settings;
 pub mod size_transition;
 pub mod start_pins;
+pub mod system_search;
+pub mod system_settings_catalog;
 pub mod tile_board;
 pub mod tile_folder;
 pub mod tile_style;
@@ -96,6 +98,12 @@ pub use size_transition::{SizeTransitionState, SizeTransitionVisual};
 pub use start_pins::{
     START_PINS_GROUP_ID, START_PINS_GROUP_TITLE, StartPinSyncReport, StartPinnedItem,
     parse_start_layout, start_pin_stable_id, sync_start_pinned_tiles,
+};
+pub use system_search::{
+    RecentSearchEntry, RecentSearchHistory, SEARCH_HISTORY_LIMIT, SysSearchAction,
+    SysSearchCategory, SysSearchGroup, SysSearchItem, SysSearchKind, SysSearchResults,
+    available_actions, builtin_settings_items, format_file_size, format_relative_time_zh,
+    query_system_search,
 };
 pub use tile_board::{
     AccentColor, CURRENT_BOARD_SCHEMA_VERSION, DESKTOP_GROUP_ID, DesktopMergeReport,

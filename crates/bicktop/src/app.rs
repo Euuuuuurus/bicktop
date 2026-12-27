@@ -12,17 +12,17 @@ use bicktop_core::{
     MenuSafeTriangle, NAV_FLYOUT_PADDING_DIP, NAV_FLYOUT_ROW_GAP_DIP, NAV_PANEL_ENTER_MS,
     NAV_PANEL_EXIT_MS, NAV_PANEL_LAYOUT_MS, NAV_POWER_ENTER_MS, NAV_RAIL_HOVER_MS,
     NAV_RAIL_PRESS_MS, NAV_SEARCH_INPUT_HEIGHT_DIP, NAV_SEARCH_RESULT_ROW_DIP,
-    NAV_SEARCH_WIDTH_DIP, NAV_VIEW_TRANSITION_MS, PowerCommand, RailItem, RevealItem,
-    RevealTimeline, RunMode, SearchInputState, SearchResults, Settings, SettingsStore,
-    SpatialDirection, TILE_CANVAS_BOTTOM_PADDING_DIP, TILE_CANVAS_SIDE_PADDING_DIP,
-    TILE_CANVAS_TOP_PADDING_DIP, TILE_COLOR_PRESETS, Tile, TileBoard, TileBoardStore,
-    TileDefaultAction, TileLoadState, TileSelection, TileSize, TileSortMode, TileSourceKind,
-    ViewMode, apply_group_drag_target, build_list_view, default_action_for_kind,
-    hit_test_placements, hover_reveal_progress, live_tile_next_wake_ms, live_tile_visual,
-    merge_desktop_tiles, move_search_selection, nav_control_progress, nav_pressed_scale,
-    resize_tiles, resolve_group_drag_target, scrollbar_opacity, search_tiles,
-    size_transition::SizeTransitionState, smooth_scroll_is_active, smooth_scroll_step,
-    submenu_safe_triangle, tile_press_enter_scale, unpin_tile, visible_tile_indices,
+    NAV_VIEW_TRANSITION_MS, PowerCommand, RailItem, RevealItem, RevealTimeline, RunMode,
+    SearchInputState, SearchResults, Settings, SettingsStore, SpatialDirection,
+    TILE_CANVAS_BOTTOM_PADDING_DIP, TILE_CANVAS_SIDE_PADDING_DIP, TILE_CANVAS_TOP_PADDING_DIP,
+    TILE_COLOR_PRESETS, Tile, TileBoard, TileBoardStore, TileDefaultAction, TileLoadState,
+    TileSelection, TileSize, TileSortMode, TileSourceKind, ViewMode, apply_group_drag_target,
+    build_list_view, default_action_for_kind, hit_test_placements, hover_reveal_progress,
+    live_tile_next_wake_ms, live_tile_visual, merge_desktop_tiles, move_search_selection,
+    nav_control_progress, nav_pressed_scale, resize_tiles, resolve_group_drag_target,
+    scrollbar_opacity, search_tiles, size_transition::SizeTransitionState, smooth_scroll_is_active,
+    smooth_scroll_step, submenu_safe_triangle, tile_press_enter_scale, unpin_tile,
+    visible_tile_indices,
 };
 #[cfg(test)]
 use bicktop_core::{DEFAULT_GROUP_UNITS, GROUP_COLUMN_GAP_DIP, grid_width_dip, group_column_count};
@@ -72,11 +72,13 @@ mod folder_list;
 mod geometry;
 mod list_search;
 mod navigation;
+pub(crate) use navigation::copy_text_to_clipboard;
 mod persistence;
 mod pointer;
 mod render_state;
 mod scroll;
 mod start_pins;
+mod system_search;
 mod tile_customize;
 mod tile_folder;
 mod wallpaper;
@@ -565,6 +567,21 @@ pub struct App {
     pub search_results: SearchResults,
     pub search_selection: Option<usize>,
     pub search_scroll_dip: f32,
+    pub search_service: crate::search_service::SearchService,
+    pub sys_search_history: bicktop_core::RecentSearchHistory,
+    pub sys_search_category: bicktop_core::SysSearchCategory,
+    pub sys_search_results: bicktop_core::SysSearchResults,
+    pub sys_search_selected: Option<usize>,
+    pub sys_search_hovered_row: Option<usize>,
+    pub sys_search_hover_category: Option<bicktop_core::SysSearchCategory>,
+    pub sys_search_hover_clear_query: bool,
+    pub sys_search_hover_clear_history: bool,
+    pub sys_search_hover_open: bool,
+    pub sys_search_hover_options: bool,
+    pub sys_search_menu_open: bool,
+    pub sys_search_menu_anchor: Option<(f32, f32)>,
+    pub sys_search_menu_hovered: Option<usize>,
+    pub sys_search_scroll_dip: f32,
     pub search_panel_height_dip: f32,
     pub search_panel_height_target_dip: f32,
     pub search_panel_height_from_dip: f32,

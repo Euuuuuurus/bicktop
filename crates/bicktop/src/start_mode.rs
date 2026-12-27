@@ -24,6 +24,7 @@ const WIN_PENDING_NONE: u8 = 0;
 const WIN_PENDING_LEFT: u8 = 1;
 const WIN_PENDING_RIGHT: u8 = 2;
 const WIN_PENDING_COMBO: u8 = 3;
+const WIN_PENDING_SEARCH: u8 = 4;
 
 static HOOK_TARGET: AtomicIsize = AtomicIsize::new(0);
 static WIN_PENDING: AtomicU8 = AtomicU8::new(WIN_PENDING_NONE);
@@ -309,12 +310,40 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             WIN_PENDING_COMBO => {
                 inject_marked_key(if is_left_win { VK_LWIN } else { VK_RWIN }, true);
             }
+            WIN_PENDING_SEARCH => {
+                inject_marked_key(VK_NONAME, false);
+                inject_marked_key(VK_NONAME, true);
+            }
             _ => {}
         }
         return LRESULT(1);
     }
+    let pending_now = WIN_PENDING.load(Ordering::Acquire);
+    // Intercept Win+S / Win+Q directly to open Bicktop's system search.
+    if (pending_now == WIN_PENDING_LEFT || pending_now == WIN_PENDING_RIGHT)
+        && (event.vkCode == 0x53 || event.vkCode == 0x51)
+    {
+        if !is_key_up {
+            WIN_PENDING.store(WIN_PENDING_SEARCH, Ordering::Release);
+            let target = HOOK_TARGET.load(Ordering::Acquire);
+            if target != 0 {
+                let _ = unsafe {
+                    PostMessageW(
+                        Some(HWND(target as *mut _)),
+                        crate::window::WM_APP_OPEN_SEARCH,
+                        WPARAM(0),
+                        LPARAM(0),
+                    )
+                };
+            }
+        }
+        return LRESULT(1);
+    }
+    if pending_now == WIN_PENDING_SEARCH && (event.vkCode == 0x53 || event.vkCode == 0x51) {
+        return LRESULT(1);
+    }
     // Intercept lone Ctrl+Esc (never touch Ctrl+Shift+Esc for Task Manager).
-    if event.vkCode == 0x1B && WIN_PENDING.load(Ordering::Acquire) == WIN_PENDING_NONE {
+    if event.vkCode == 0x1B && pending_now == WIN_PENDING_NONE {
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
         };
@@ -338,9 +367,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             return LRESULT(1);
         }
     }
-    if !is_key_up && WIN_PENDING.load(Ordering::Acquire) != WIN_PENDING_NONE {
+    if !is_key_up && pending_now != WIN_PENDING_NONE && pending_now != WIN_PENDING_SEARCH {
         let pending = WIN_PENDING.swap(WIN_PENDING_COMBO, Ordering::AcqRel);
-        if pending != WIN_PENDING_COMBO {
+        if pending != WIN_PENDING_COMBO && pending != WIN_PENDING_SEARCH {
             inject_marked_key(
                 if pending == WIN_PENDING_LEFT {
                     VK_LWIN

@@ -49,7 +49,7 @@ impl App {
 
     pub(super) fn visible_icon_requests(&self) -> Vec<IconRequestSpec> {
         if self.view_mode == ViewMode::List {
-            return self
+            let mut list_reqs: Vec<IconRequestSpec> = self
                 .visible_list_tile_indices()
                 .into_iter()
                 .filter_map(|index| self.tile_board.tiles.get(index))
@@ -61,6 +61,8 @@ impl App {
                     )
                 })
                 .collect();
+            self.append_sys_search_icon_requests(&mut list_reqs);
+            return list_reqs;
         }
         let geometry = self.geometry();
         let grid = geometry.grid;
@@ -245,6 +247,7 @@ impl App {
                 }
             }
         }
+        self.append_sys_search_icon_requests(&mut requests);
         requests
     }
 

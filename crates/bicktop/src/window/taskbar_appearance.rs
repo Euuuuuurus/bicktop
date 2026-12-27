@@ -188,16 +188,27 @@ unsafe extern "system" fn apply_secondary_taskbar(hwnd: HWND, lparam: LPARAM) ->
     BOOL(1)
 }
 
-pub(super) fn locate_start_button_via_uia(tray: HWND) -> Option<RECT> {
+pub(super) fn locate_taskbar_buttons_via_uia(tray: HWND) -> (Option<RECT>, Option<RECT>) {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, TreeScope_Descendants};
 
-    let automation: IUIAutomation =
-        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()?;
-    let element = unsafe { automation.ElementFromHandle(tray) }.ok()?;
-    let cond = unsafe { automation.CreateTrueCondition() }.ok()?;
-    let found = unsafe { element.FindAll(TreeScope_Descendants, &cond) }.ok()?;
+    let Ok(automation): Result<IUIAutomation, _> =
+        (unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) })
+    else {
+        return (None, None);
+    };
+    let Ok(element) = (unsafe { automation.ElementFromHandle(tray) }) else {
+        return (None, None);
+    };
+    let Ok(cond) = (unsafe { automation.CreateTrueCondition() }) else {
+        return (None, None);
+    };
+    let Ok(found) = (unsafe { element.FindAll(TreeScope_Descendants, &cond) }) else {
+        return (None, None);
+    };
     let count = unsafe { found.Length() }.unwrap_or(0);
+    let mut start_rect = None;
+    let mut search_rect = None;
     for i in 0..count.min(64) {
         let Ok(item) = (unsafe { found.GetElement(i) }) else {
             continue;
@@ -208,13 +219,26 @@ pub(super) fn locate_start_button_via_uia(tray: HWND) -> Option<RECT> {
         let class_name = unsafe { item.CurrentClassName() }
             .map(|b| String::from_utf16_lossy(&b))
             .unwrap_or_default();
-        if (auto_id == "StartButton" || class_name.eq_ignore_ascii_case("Start"))
+        if start_rect.is_none()
+            && (auto_id == "StartButton" || class_name.eq_ignore_ascii_case("Start"))
+        {
+            if let Ok(rect) = unsafe { item.CurrentBoundingRectangle() }
+                && rect.right > rect.left
+                && rect.bottom > rect.top
+            {
+                start_rect = Some(rect);
+            }
+        } else if search_rect.is_none()
+            && (auto_id == "SearchButton" || auto_id == "SearchBox")
             && let Ok(rect) = unsafe { item.CurrentBoundingRectangle() }
             && rect.right > rect.left
             && rect.bottom > rect.top
         {
-            return Some(rect);
+            search_rect = Some(rect);
+        }
+        if start_rect.is_some() && search_rect.is_some() {
+            break;
         }
     }
-    None
+    (start_rect, search_rect)
 }

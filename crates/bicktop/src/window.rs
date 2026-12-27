@@ -57,6 +57,8 @@ pub const WM_APP_REDRAW: u32 = WM_APP + 9;
 pub const WM_APP_TRAY: u32 = WM_APP + 10;
 pub const WM_APP_SYNC_USER_START_MENU: u32 = WM_APP + 11;
 pub const WM_APP_OPEN_ONBOARDING: u32 = WM_APP + 12;
+pub const WM_APP_OPEN_SEARCH: u32 = WM_APP + 13;
+pub const WM_APP_SEARCH_INDEX_READY: u32 = WM_APP + 14;
 const TIMER_MAINTAIN_DESKTOP: usize = 1;
 const TIMER_ANIMATION: usize = 2;
 const TIMER_SETTINGS: usize = 3;
@@ -283,10 +285,19 @@ unsafe extern "system" fn window_proc(
             render_animation_frame(hwnd, app);
             LRESULT(0)
         }
-        WM_APP_REDRAW => {
-            REDRAW_PENDING.store(false, std::sync::atomic::Ordering::Release);
-            render_animation_frame(hwnd, app);
-            LRESULT(0)
+        WM_APP_REDRAW
+        | WM_APP_START_TOGGLE
+        | WM_APP_OPEN_SEARCH
+        | WM_APP_SEARCH_INDEX_READY
+        | WM_APP_TOGGLE_MODE
+        | WM_APP_SETTINGS_CHANGED
+        | WM_APP_SYNC_START_PINS
+        | WM_APP_IMPORT_START_PINS
+        | WM_APP_SYNC_USER_START_MENU
+        | WM_APP_ICONS
+        | WM_APP_FOLDERS
+        | WM_APP_DROPPED_PATHS => {
+            app_messages::dispatch_app_message(hwnd, app, message).unwrap_or(LRESULT(0))
         }
         WM_TIMER if wparam.0 == TIMER_SPARSE => {
             SPARSE_TIMER_DEADLINE.set(None);
@@ -310,13 +321,6 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_HOTKEY => {
-            if app.run_mode == bicktop_core::RunMode::Start {
-                app.import_mode = false;
-                toggle_start_popup(hwnd, app);
-            }
-            LRESULT(0)
-        }
-        WM_APP_START_TOGGLE => {
             if app.run_mode == bicktop_core::RunMode::Start {
                 app.import_mode = false;
                 toggle_start_popup(hwnd, app);
@@ -507,7 +511,9 @@ unsafe extern "system" fn window_proc(
             let (client_x, client_y) = unpack_xy(lparam);
             app.pointer_x = client_x;
             app.pointer_y = client_y;
-            app.show_context_menu(client_x, client_y);
+            if !app.handle_sys_search_rbutton_up(client_x, client_y) {
+                app.show_context_menu(client_x, client_y);
+            }
             schedule_pending_persist(hwnd, app);
             sync_animation_timers(hwnd, app);
             invalidate(hwnd);
@@ -515,10 +521,10 @@ unsafe extern "system" fn window_proc(
         }
         WM_IME_SETCONTEXT => ime::on_ime_set_context(hwnd, message, wparam, lparam),
         WM_IME_STARTCOMPOSITION => {
-            if app.rename_state.is_none() {
-                app.request_windows_search();
-                consume_windows_search_request(hwnd, app);
-                return LRESULT(0);
+            if app.rename_state.is_none() && app.nav_panel != crate::app::NavPanel::Search {
+                app.open_start_search();
+                sync_animation_timers(hwnd, app);
+                invalidate(hwnd);
             }
             let anchor = app.geometry().nav_search_input_row();
             ime::sync_ime_anchor(hwnd, anchor);
@@ -705,56 +711,6 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
-        WM_APP_TOGGLE_MODE => {
-            toggle_window_mode(hwnd, app);
-            sync_animation_timers(hwnd, app);
-            invalidate(hwnd);
-            LRESULT(0)
-        }
-        WM_APP_SETTINGS_CHANGED => {
-            handle_hosted_settings_changed(hwnd, app);
-            LRESULT(0)
-        }
-        WM_APP_SYNC_START_PINS => {
-            let _ = app.sync_start_pins();
-            sync_animation_timers(hwnd, app);
-            invalidate(hwnd);
-            LRESULT(0)
-        }
-        WM_APP_IMPORT_START_PINS => {
-            let _ = app.import_manual_start_pins();
-            sync_animation_timers(hwnd, app);
-            invalidate(hwnd);
-            LRESULT(0)
-        }
-        WM_APP_SYNC_USER_START_MENU => {
-            let _ = app.sync_user_start_menu();
-            sync_animation_timers(hwnd, app);
-            invalidate(hwnd);
-            LRESULT(0)
-        }
-        WM_APP_ICONS => {
-            let _ = app.poll_icon_results();
-            sync_animation_timers(hwnd, app);
-            invalidate(hwnd);
-            LRESULT(0)
-        }
-        WM_APP_FOLDERS => {
-            let _ = app.poll_folder_results();
-            sync_animation_timers(hwnd, app);
-            invalidate(hwnd);
-            LRESULT(0)
-        }
-        WM_APP_DROPPED_PATHS => {
-            let paths = take_dropped_paths();
-            let changed = app.import_dropped_paths(paths);
-            if changed {
-                sync_animation_timers(hwnd, app);
-                schedule_pending_persist(hwnd, app);
-            }
-            invalidate(hwnd);
-            LRESULT(0)
-        }
         WM_COPYDATA => handle_copy_data(hwnd, app, lparam),
         WM_CLOSE => {
             app.persist_pending();
@@ -781,6 +737,7 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+mod app_messages;
 mod aux_dialogs;
 mod ime;
 mod input;

@@ -13,16 +13,16 @@ use bicktop_core::{
     MENU_VERTICAL_PADDING_DIP, MenuEntry, NAV_ACCENT_BAR_WIDTH_DIP, NAV_FLYOUT_RADIUS_DIP,
     NAV_FLYOUT_RGB, NAV_FOCUS_RGB, NAV_FOCUS_RING_DIP, NAV_HOVER_OVERLAY_ALPHA, NAV_HOVER_RGB,
     NAV_ICON_RGB, NAV_LIST_FONT_DIP, NAV_LIST_ICON_DIP, NAV_LIST_SURFACE_RGB, NAV_MUTED_RGB,
-    NAV_OUTLINE_RGB, NAV_PANEL_LAYOUT_MS, NAV_PRESS_OVERLAY_ALPHA, NAV_PRESSED_RGB,
-    NAV_RAIL_HOVER_MS, NAV_RAIL_PRESS_MS, NAV_RAIL_RGB, NAV_SECTION_RGB, NAV_VIEW_EXIT_MS,
-    NAV_VIEW_TRANSITION_MS, PRESS_ENTER_MS, PowerCommand, RailItem, RevealItem, RevealTimeline,
-    RunMode, SearchResults, Settings, SizeTransitionState, SizeTransitionVisual, TILE_PRESS_SCALE,
-    Tile, TileBoard, TileColorMode, TileGroup, TileSelection, TileSize, TileSourceKind, ViewMode,
-    apply_drag_target, apply_group_drag_target, build_list_view, nav_control_progress,
-    nav_panel_enter_offset_dip, nav_panel_enter_opacity, nav_panel_exit_offset_dip,
-    nav_panel_exit_opacity, nav_power_enter_offset_dip, nav_pressed_scale,
-    nav_view_enter_offset_dip, nav_view_enter_progress, nav_view_exit_opacity, pack, pack_grouped,
-    press_rebound_duration_ms, relative_luminance, resolve_group_drag_target, scrollbar_opacity,
+    NAV_OUTLINE_RGB, NAV_PRESS_OVERLAY_ALPHA, NAV_PRESSED_RGB, NAV_RAIL_HOVER_MS,
+    NAV_RAIL_PRESS_MS, NAV_RAIL_RGB, NAV_SECTION_RGB, NAV_VIEW_EXIT_MS, NAV_VIEW_TRANSITION_MS,
+    PRESS_ENTER_MS, PowerCommand, RailItem, RevealItem, RevealTimeline, RunMode, SearchResults,
+    Settings, SizeTransitionState, SizeTransitionVisual, TILE_PRESS_SCALE, Tile, TileBoard,
+    TileColorMode, TileGroup, TileSelection, TileSize, TileSourceKind, ViewMode, apply_drag_target,
+    apply_group_drag_target, build_list_view, nav_control_progress, nav_panel_enter_offset_dip,
+    nav_panel_enter_opacity, nav_panel_exit_offset_dip, nav_panel_exit_opacity,
+    nav_power_enter_offset_dip, nav_pressed_scale, nav_view_enter_offset_dip,
+    nav_view_enter_progress, nav_view_exit_opacity, pack, pack_grouped, press_rebound_duration_ms,
+    relative_luminance, resolve_group_drag_target, scrollbar_opacity,
     tile_press_rebound_scale_from,
 };
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
@@ -66,7 +66,7 @@ use crate::gfx::text::{
 use crate::gfx::{ComGuard, d2d::RenderSurface};
 use crate::presenter::Presenter;
 use crate::ui::list_view::{ListViewGeometry, PixelBounds, clean_scroll};
-use crate::ui::search_flyout::{SearchVisualKind, desired_panel_height_dip, layout_search_rows};
+use crate::ui::search_flyout::{SearchVisualKind, layout_search_rows};
 
 mod cache;
 mod canvas;
@@ -317,6 +317,18 @@ struct RenderModel<'a> {
     search_scroll_dip: f32,
     hovered_search_row: Option<usize>,
     pressed_search_row: Option<usize>,
+    sys_search_results: Cow<'a, bicktop_core::SysSearchResults>,
+    sys_search_selected: Option<usize>,
+    sys_search_hovered_row: Option<usize>,
+    sys_search_hover_category: Option<bicktop_core::SysSearchCategory>,
+    sys_search_hover_clear_query: bool,
+    sys_search_hover_clear_history: bool,
+    sys_search_hover_open: bool,
+    sys_search_hover_options: bool,
+    sys_search_menu_open: bool,
+    sys_search_menu_anchor: Option<(f32, f32)>,
+    sys_search_menu_hovered: Option<usize>,
+    sys_search_scroll_dip: f32,
     settings: Cow<'a, Settings>,
     power_selection: usize,
     hovered_power_row: Option<usize>,
@@ -670,4 +682,5 @@ fn grid_rect_to_window(grid: GridGeometry, grid_rect: GridRect, scroll_dip: f32)
     )
 }
 mod png_cli;
+mod system_search;
 pub(crate) use png_cli::{run_bench_cli_from_args, run_png_cli_from_args};
