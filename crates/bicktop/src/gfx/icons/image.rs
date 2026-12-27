@@ -16,6 +16,9 @@ pub(super) fn load_icon_inner(
     if is_shortcut_path(target) {
         return super::shortcut::load_shortcut_icon(target, pixel_size, depth);
     }
+    if target.to_lowercase().starts_with("shell:") {
+        return load_with_shell_item(target, kind, pixel_size);
+    }
     if kind == TileSourceKind::Application {
         return load_with_system_icon_index(target, pixel_size)
             .or_else(|| load_with_shell_item(target, kind, pixel_size))

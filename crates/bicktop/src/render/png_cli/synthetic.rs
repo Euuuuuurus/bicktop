@@ -409,6 +409,18 @@ fn synthetic_render_model_with_options<'a>(
         search_scroll_dip: 0.0,
         hovered_search_row: None,
         pressed_search_row: None,
+        sys_search_results: Cow::Owned(bicktop_core::SysSearchResults::default()),
+        sys_search_selected: None,
+        sys_search_hovered_row: None,
+        sys_search_hover_category: None,
+        sys_search_hover_clear_query: false,
+        sys_search_hover_clear_history: false,
+        sys_search_hover_open: false,
+        sys_search_hover_options: false,
+        sys_search_menu_open: false,
+        sys_search_menu_anchor: None,
+        sys_search_menu_hovered: None,
+        sys_search_scroll_dip: 0.0,
         settings: Cow::Owned(Settings::default()),
         power_selection: 0,
         hovered_power_row: None,
@@ -505,14 +517,15 @@ pub(super) fn apply_synthetic_p3_5_scenario(
         PngScenario::SearchOpen => {
             let query = "Design";
             let results = bicktop_core::search_tiles(model.tile_board.as_ref(), query);
-            let content = layout_search_rows(&results).content_height_dip;
-            let base = desired_panel_height_dip(0.0);
-            let target = desired_panel_height_dip(content);
-            let layout_progress =
-                nav_view_enter_progress(elapsed(NAV_PANEL_LAYOUT_MS), NAV_PANEL_LAYOUT_MS);
-            model
-                .geometry
-                .resize_search_panel(base + (target - base) * layout_progress);
+            let sys_results = bicktop_core::query_system_search(
+                &bicktop_core::builtin_settings_items(),
+                model.tile_board.as_ref(),
+                &bicktop_core::RecentSearchHistory::default(),
+                query,
+                bicktop_core::SysSearchCategory::All,
+                0,
+            );
+            let sys_count = sys_results.count();
             let result_count = results.result_count();
             model.nav_panel = NavPanel::Search;
             model.hovered_rail_item = Some(RailItem::Search);
@@ -523,20 +536,25 @@ pub(super) fn apply_synthetic_p3_5_scenario(
             model.search_selection = (result_count > 0).then_some(0);
             model.hovered_search_row = (result_count > 1).then_some(1);
             model.search_scroll_dip = 0.0;
+            model.sys_search_results = Cow::Owned(sys_results);
+            model.sys_search_selected = (sys_count > 0).then_some(0);
+            model.sys_search_hovered_row = (sys_count > 1).then_some(1);
+            model.sys_search_scroll_dip = 0.0;
             model.shell_focus_target = ShellFocusTarget::SearchInput;
             model.keyboard_focus_visible = true;
         }
         PngScenario::SearchEmpty => {
             let query = "zzzz-no-match";
             let results = bicktop_core::search_tiles(model.tile_board.as_ref(), query);
-            let content = layout_search_rows(&results).content_height_dip;
-            let base = desired_panel_height_dip(0.0);
-            let target = desired_panel_height_dip(content);
-            let layout_progress =
-                nav_view_enter_progress(elapsed(NAV_PANEL_LAYOUT_MS), NAV_PANEL_LAYOUT_MS);
-            model
-                .geometry
-                .resize_search_panel(base + (target - base) * layout_progress);
+            let sys_results = bicktop_core::query_system_search(
+                &bicktop_core::builtin_settings_items(),
+                model.tile_board.as_ref(),
+                &bicktop_core::RecentSearchHistory::default(),
+                query,
+                bicktop_core::SysSearchCategory::All,
+                0,
+            );
+            let sys_count = sys_results.count();
             model.nav_panel = NavPanel::Search;
             model.hovered_rail_item = Some(RailItem::Search);
             model.nav_panel_duration_ms = bicktop_core::NAV_PANEL_ENTER_MS;
@@ -546,6 +564,10 @@ pub(super) fn apply_synthetic_p3_5_scenario(
             model.search_selection = None;
             model.hovered_search_row = None;
             model.search_scroll_dip = 0.0;
+            model.sys_search_results = Cow::Owned(sys_results);
+            model.sys_search_selected = (sys_count > 0).then_some(0);
+            model.sys_search_hovered_row = None;
+            model.sys_search_scroll_dip = 0.0;
             model.shell_focus_target = ShellFocusTarget::SearchInput;
             model.keyboard_focus_visible = true;
         }

@@ -5,5 +5,6 @@ pub mod power_menu;
 pub mod rail;
 pub mod search_flyout;
 pub mod settings_window;
+pub mod system_search_layout;
 pub mod tile_color_dialog;
 pub mod tile_icon_dialog;

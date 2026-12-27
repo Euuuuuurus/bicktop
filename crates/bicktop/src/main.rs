@@ -15,6 +15,8 @@ mod logo;
 mod power;
 mod presenter;
 mod render;
+mod search_actions;
+mod search_service;
 mod singleton;
 mod start_mode;
 

@@ -343,6 +343,9 @@ impl<'a> Painter<'a> {
         panel: NavPanel,
         bounds: D2D_RECT_F,
     ) -> Result<(), String> {
+        if panel == NavPanel::Search {
+            return self.draw_system_search_panel(model, bounds);
+        }
         let radius = self.px(NAV_FLYOUT_RADIUS_DIP);
         self.draw_menu_shadow(bounds, radius, self.scale);
         self.draw_panel_material_surface(model, bounds, radius)?;

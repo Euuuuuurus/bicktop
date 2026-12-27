@@ -552,20 +552,13 @@ impl App {
     pub fn on_wheel(&mut self, x: i32, y: i32, wheel_delta: i32) -> bool {
         let geometry = self.geometry();
         if self.nav_panel.is_open() {
-            if geometry.nav_panel_contains(self.nav_panel, x, y) {
-                let steps = wheel_delta as f32 / 120.0;
-                match self.nav_panel {
-                    NavPanel::Search => {
-                        let maximum = geometry.nav_panel_max_scroll_dip(
-                            NavPanel::Search,
-                            self.search_results.result_count(),
-                        );
-                        self.search_scroll_dip = (self.search_scroll_dip
-                            - steps * bicktop_core::tile_ui::WHEEL_STEP_DIP)
-                            .clamp(0.0, maximum);
+            match self.nav_panel {
+                NavPanel::Search => {
+                    if self.sys_search_layout().panel.contains(x as f32, y as f32) {
+                        let _ = self.handle_sys_search_wheel(wheel_delta);
                     }
-                    NavPanel::Power | NavPanel::Closed => {}
                 }
+                NavPanel::Power | NavPanel::Closed => {}
             }
             return true;
         }

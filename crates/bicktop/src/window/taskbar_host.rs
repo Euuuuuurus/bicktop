@@ -44,7 +44,7 @@ pub(super) mod taskbar_backdrop;
 mod taskbar_tap;
 use super::taskbar_icon::{StartIconSpec, render_start_icon_bgra};
 use taskbar_appearance::{
-    apply_taskbar_appearance_policy, is_fullscreen_active, locate_start_button_via_uia,
+    apply_taskbar_appearance_policy, is_fullscreen_active, locate_taskbar_buttons_via_uia,
     system_uses_light_taskbar, taskbar_is_left_aligned,
 };
 use taskbar_backdrop::{
@@ -72,6 +72,7 @@ struct HostState {
     last_rect: RECT,
     cached_tray_rect: RECT,
     cached_uia_rect: Option<RECT>,
+    cached_search_rect: Option<RECT>,
     uia_poll_counter: u8,
     icon_geom: Option<DetectedIconGeometry>,
     cached_backdrop: Option<BackdropPatch>,
@@ -129,11 +130,11 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
         None
     };
     if let Some((tap_hwnd, _)) = tap_state {
-        taskbar_tap::sync_shell_intercept(tap_hwnd, main_hwnd, intercept_win, false);
+        taskbar_tap::sync_shell_intercept(tap_hwnd, main_hwnd, intercept_win, intercept_win);
     }
 
     if !start_button_enabled || is_fullscreen_active() {
-        taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default());
+        taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default(), None);
         if !start_button_enabled && let Some((tap, _)) = tap_state {
             let _ = taskbar_tap::tap_restore(tap);
         }
@@ -142,7 +143,7 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
         return;
     }
     let Some((rect, tray_rect, start_child_hwnd)) = locate_start_button() else {
-        taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default());
+        taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default(), None);
         restore_hidden_start_hwnd();
         hide_overlay();
         return;
@@ -156,7 +157,7 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
     let width = (rect.right - rect.left).max(1);
     let height = (rect.bottom - rect.top).max(1);
     if width < 16 || height < 16 {
-        taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default());
+        taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default(), None);
         restore_hidden_start_hwnd();
         hide_overlay();
         return;
@@ -182,11 +183,14 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
             false,
         );
         taskbar_tap::sync_tap_xaml(tap_hwnd, settings.taskbar_start_style, rgb);
-        taskbar_tap::sync_mouse_click_hook(true, main_hwnd, rect);
+        let search_rect = intercept_win
+            .then(|| HOST.with(|s| s.borrow().cached_search_rect))
+            .flatten();
+        taskbar_tap::sync_mouse_click_hook(true, main_hwnd, rect, search_rect);
         HOST.with(|s| s.borrow_mut().last_rect = rect);
         return;
     }
-    taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default());
+    taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default(), None);
 
     // Fallback: classic Win32 taskbar (hide native "Start" child) or overlay.
     let want_hide_native =
@@ -334,7 +338,7 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
 }
 
 pub(super) fn destroy_taskbar_host() {
-    taskbar_tap::sync_mouse_click_hook(false, HWND::default(), RECT::default());
+    taskbar_tap::sync_mouse_click_hook(false, HWND::default(), RECT::default(), None);
     if let Some(tap) = taskbar_tap::find_tap_hwnd() {
         taskbar_tap::sync_shell_intercept(tap, HWND::default(), false, false);
         let _ = taskbar_tap::tap_restore(tap);
@@ -354,6 +358,7 @@ pub(super) fn destroy_taskbar_host() {
         state.last_rect = RECT::default();
         state.cached_tray_rect = RECT::default();
         state.cached_uia_rect = None;
+        state.cached_search_rect = None;
         state.uia_poll_counter = 0;
         state.icon_geom = None;
         state.cached_backdrop = None;
@@ -705,6 +710,7 @@ fn locate_start_button() -> Option<(RECT, RECT, isize)> {
         if tray_moved {
             h.cached_tray_rect = tray_rect;
             h.cached_uia_rect = None;
+            h.cached_search_rect = None;
             h.uia_poll_counter = 0;
         }
         let poll = tray_moved || h.cached_uia_rect.is_none() || h.uia_poll_counter == 0;
@@ -712,10 +718,14 @@ fn locate_start_button() -> Option<(RECT, RECT, isize)> {
         (poll, h.cached_uia_rect)
     });
     let uia_rect = if need_uia {
-        let fresh_start = locate_start_button_via_uia(tray);
-        if let Some(r) = fresh_start {
-            HOST.with(|s| s.borrow_mut().cached_uia_rect = Some(r));
-        }
+        let (fresh_start, fresh_search) = locate_taskbar_buttons_via_uia(tray);
+        HOST.with(|s| {
+            let mut h = s.borrow_mut();
+            if let Some(r) = fresh_start {
+                h.cached_uia_rect = Some(r);
+            }
+            h.cached_search_rect = fresh_search;
+        });
         fresh_start.or(cached)
     } else {
         cached

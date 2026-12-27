@@ -162,6 +162,21 @@ impl App {
             search_results,
             search_selection: None,
             search_scroll_dip: 0.0,
+            search_service: crate::search_service::SearchService::new(),
+            sys_search_history: crate::search_service::load_search_history(),
+            sys_search_category: bicktop_core::SysSearchCategory::All,
+            sys_search_results: bicktop_core::SysSearchResults::default(),
+            sys_search_selected: None,
+            sys_search_hovered_row: None,
+            sys_search_hover_category: None,
+            sys_search_hover_clear_query: false,
+            sys_search_hover_clear_history: false,
+            sys_search_hover_open: false,
+            sys_search_hover_options: false,
+            sys_search_menu_open: false,
+            sys_search_menu_anchor: None,
+            sys_search_menu_hovered: None,
+            sys_search_scroll_dip: 0.0,
             search_panel_height_dip: NAV_SEARCH_INPUT_HEIGHT_DIP
                 + NAV_FLYOUT_ROW_GAP_DIP
                 + NAV_FLYOUT_PADDING_DIP * 2.0,
@@ -213,6 +228,7 @@ impl App {
         self.hwnd = hwnd;
         self.icons.set_hwnd(hwnd);
         self.folder_service.set_hwnd(hwnd);
+        self.search_service.start(hwnd);
         // SAFETY: hwnd is the live window receiving WM_CREATE on this UI thread.
         let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) };
         self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
