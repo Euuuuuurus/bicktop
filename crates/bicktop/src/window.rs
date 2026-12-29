@@ -718,6 +718,7 @@ unsafe extern "system" fn window_proc(
                 && !crate::start_mode::take_failed_foreground_grace()
                 && !crate::ui::settings_window::foreground_belongs_to_settings(hwnd)
             {
+                crate::start_mode::mark_blur_hide_if_on_start();
                 hide_start_popup(hwnd, app);
             }
             let had_transient_input = app.context_menu.is_some()
@@ -787,7 +788,7 @@ use runtime::*;
 mod shadow;
 mod start_popup;
 use start_popup::*;
-mod taskbar_host;
+pub(crate) mod taskbar_host;
 mod taskbar_icon;
 mod tray;
 

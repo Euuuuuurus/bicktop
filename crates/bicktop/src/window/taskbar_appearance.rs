@@ -14,7 +14,8 @@ use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindowRect,
+    EnumChildWindows, EnumWindows, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindowRect,
+    IsWindowVisible,
 };
 use windows::core::{BOOL, PCWSTR, s, w};
 
@@ -73,6 +74,23 @@ pub(super) fn system_uses_light_taskbar() -> bool {
         )
     };
     status.is_ok() && value != 0
+}
+
+pub(super) fn system_uses_taskbar_transparency() -> bool {
+    let mut value = 1_u32;
+    let mut size = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("EnableTransparency"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    status.is_err() || value != 0
 }
 
 pub(super) fn is_fullscreen_active() -> bool {
@@ -241,4 +259,63 @@ pub(super) fn locate_taskbar_buttons_via_uia(tray: HWND) -> (Option<RECT>, Optio
         }
     }
     (start_rect, search_rect)
+}
+
+unsafe extern "system" fn check_xaml_bridge_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return BOOL(1);
+    }
+    let mut buf = [0_u16; 96];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len > 0
+        && String::from_utf16_lossy(&buf[..len as usize])
+            == "Windows.UI.Composition.DesktopWindowContentBridge"
+    {
+        unsafe { *(lparam.0 as *mut bool) = true };
+        return BOOL(0);
+    }
+    BOOL(1)
+}
+
+pub(super) fn tray_has_xaml_bridge(tray: HWND) -> bool {
+    let mut found = false;
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(tray),
+            Some(check_xaml_bridge_child),
+            LPARAM((&mut found as *mut bool) as isize),
+        );
+    }
+    found
+}
+
+unsafe extern "system" fn find_start_child_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let mut buf = [0_u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len > 0 && String::from_utf16_lossy(&buf[..len as usize]).eq_ignore_ascii_case("Start") {
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+            && (rect.right - rect.left) >= 16
+            && (rect.bottom - rect.top) >= 16
+        {
+            unsafe { *(lparam.0 as *mut isize) = hwnd.0 as isize };
+            return BOOL(0);
+        }
+    }
+    BOOL(1)
+}
+
+pub(super) fn find_classic_start_child(tray: HWND) -> isize {
+    if tray.0.is_null() || tray_has_xaml_bridge(tray) {
+        return 0;
+    }
+    let mut found = 0_isize;
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(tray),
+            Some(find_start_child_proc),
+            LPARAM((&mut found as *mut isize) as isize),
+        );
+    }
+    found
 }

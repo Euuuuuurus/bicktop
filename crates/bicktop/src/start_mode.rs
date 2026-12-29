@@ -44,6 +44,7 @@ struct ActiveInput {
     exit_pending: bool,
     collapse_requested: bool,
     foreground_grace: Option<std::time::Instant>,
+    blur_hide_on_start_until: Option<std::time::Instant>,
 }
 
 thread_local! {
@@ -91,6 +92,7 @@ pub fn activate(hwnd: HWND, settings: &Settings) -> Result<(), String> {
             exit_pending,
             collapse_requested,
             foreground_grace: None,
+            blur_hide_on_start_until: None,
         };
     });
     Ok(())
@@ -147,6 +149,7 @@ pub fn begin_show() {
         let mut active = active.borrow_mut();
         active.visible = true;
         active.exit_pending = false;
+        active.blur_hide_on_start_until = None;
         // ShowWindow can synchronously deliver WM_KILLFOCUS before the foreground call returns.
         active.foreground_grace =
             Some(std::time::Instant::now() + std::time::Duration::from_millis(250));
@@ -166,6 +169,22 @@ pub fn take_failed_foreground_grace() -> bool {
 
 pub fn begin_hide() {
     ACTIVE.with(|active| active.borrow_mut().exit_pending = true);
+}
+
+pub fn mark_blur_hide_if_on_start() {
+    if crate::window::taskbar_host::is_cursor_on_start_button() {
+        ACTIVE.with(|active| {
+            active.borrow_mut().blur_hide_on_start_until =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(800));
+        });
+    }
+}
+
+pub fn consume_blur_hide_on_start() -> bool {
+    let deadline = ACTIVE.with(|active| active.borrow_mut().blur_hide_on_start_until.take());
+    deadline.is_some_and(|d| {
+        std::time::Instant::now() <= d && crate::window::taskbar_host::is_cursor_on_start_button()
+    })
 }
 
 pub fn finish_hide() {

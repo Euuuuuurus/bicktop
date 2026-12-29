@@ -1,21 +1,11 @@
-//! Lightweight Windows 11 XAML Diagnostics TAP DLL (`bicktop_tap.dll`).
+//! Lightweight Windows 11 XAML TAP & ExplorerPatcher classic Start DLL (`bicktop_tap.dll`).
 //!
-//! Loaded into `explorer.exe` via Microsoft's `InitializeXamlDiagnosticsEx` API.
-//! Replaces the `StartButton` `AnimatedVisualPlayer#Icon` directly inside the
-//! live XAML visual tree so there is ZERO topmost overlay window and ZERO Z-order
-//! flashing when clicking the taskbar.
-//!
-//! Design safety rules:
-//! - Zero panics in runtime code (no `.unwrap()`, `.expect()`, or unchecked indexing).
-//! - Per-connection `TapSite` + `TapCallback` so multiple XAML islands inside
-//!   `explorer.exe` never overwrite each other's `IXamlDiagnostics` pointer.
-//! - Creates the `HWND_MESSAGE` control window ONLY after finding a real
-//!   `StartButton` slot, so File Explorer or non-taskbar islands never hijack it.
-//! - Auto-restores the native Start icon if the owning `bicktop.exe` process exits
-//!   unexpectedly (2-second watchdog timer), on `CMD_RESTORE`, or on `SetSite(null)`.
+//! Loaded into `explorer.exe` via `InitializeXamlDiagnosticsEx` (Win11 XAML) or
+//! `WH_CALLWNDPROC` (ExplorerPatcher/Win10 classic `Start` child window).
 
 #![allow(non_snake_case)]
 
+mod classic_start;
 mod shell_hook;
 mod tree;
 mod xaml_abi;
@@ -24,17 +14,18 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicIsize, AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU32, Ordering};
 
-use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::DisableThreadLibraryCalls;
-use windows::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+use windows::Win32::System::LibraryLoader::{
+    DisableThreadLibraryCalls, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+    GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, HWND_MESSAGE, KillTimer, PostMessageW, RegisterClassW,
-    SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COPYDATA, WM_DESTROY, WM_TIMER, WNDCLASSW,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, HWND_MESSAGE, KillTimer, PostMessageW,
+    RegisterClassW, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COPYDATA, WM_DESTROY,
+    WM_TIMER, WNDCLASSW,
 };
 use windows::core::{BOOL, GUID, HRESULT, PCWSTR, w};
 
@@ -43,22 +34,24 @@ use tree::{
 };
 use xaml_abi::*;
 
-const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v7");
+const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v8");
 const CMD_APPLY_XAML: usize = 1;
 const CMD_RESTORE: usize = 2;
 const CMD_PING: usize = 3;
 const CMD_SET_SHELL_INTERCEPT: usize = 4;
 const CMD_PING_SHELL: usize = 5;
+const CMD_SET_CLASSIC_START_BITMAP: usize = 6;
 const PING_READY_NO_SLOT: isize = 0xB1C7;
 const PING_READY_HOOKED: isize = 0xB1C8;
+const PING_READY_CLASSIC: isize = 0xB1C9;
 const TIMER_WATCHDOG: usize = 1;
 const WATCHDOG_INTERVAL_MS: u32 = 2000;
-const STILL_ACTIVE_CODE: u32 = 259;
 const WM_APP_TAP_RESTORE: u32 = WM_APP + 42;
 const DLL_PROCESS_ATTACH: u32 = 1;
 
 static DLL_INSTANCE: AtomicIsize = AtomicIsize::new(0);
 static CTRL_HWND: AtomicIsize = AtomicIsize::new(0);
+static CLASSIC_HOOK_ATTACHED: AtomicBool = AtomicBool::new(false);
 
 struct TapState {
     slots: Vec<StartSlot>,
@@ -369,7 +362,6 @@ static TAP_VTBL: SyncVtbl<5> = SyncVtbl([
 // ---------------------------------------------------------------------------
 // IClassFactory singleton
 // ---------------------------------------------------------------------------
-
 unsafe extern "system" fn cf_qi(
     this: *mut c_void,
     riid: *const GUID,
@@ -386,15 +378,15 @@ unsafe extern "system" fn cf_qi(
     unsafe { *ppv = ptr::null_mut() };
     E_NOINTERFACE
 }
-
 unsafe extern "system" fn singleton_add_ref(_this: *mut c_void) -> u32 {
     1
 }
-
 unsafe extern "system" fn singleton_release(_this: *mut c_void) -> u32 {
     1
 }
-
+unsafe extern "system" fn cf_lock_server(_this: *mut c_void, _lock: BOOL) -> HRESULT {
+    S_OK
+}
 unsafe extern "system" fn cf_create_instance(
     _this: *mut c_void,
     outer: *mut c_void,
@@ -422,11 +414,6 @@ unsafe extern "system" fn cf_create_instance(
     let _ = unsafe { tap_release(site.cast()) };
     hr
 }
-
-unsafe extern "system" fn cf_lock_server(_this: *mut c_void, _lock: BOOL) -> HRESULT {
-    S_OK
-}
-
 static CF_VTBL: SyncVtbl<5> = SyncVtbl([
     cf_qi as *const c_void,
     singleton_add_ref as *const c_void,
@@ -533,26 +520,11 @@ fn restore_icon_slots_only() {
 
 fn restore_all_slots() {
     shell_hook::remove_hooks();
+    classic_start::restore_all();
     let _ = with_state(|st| {
         st.owner_pid = 0;
     });
     restore_icon_slots_only();
-}
-
-fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    let Ok(proc_handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
-    else {
-        return false;
-    };
-    let mut exit_code = 0_u32;
-    let ok = unsafe { GetExitCodeProcess(proc_handle, &mut exit_code) }.is_ok();
-    unsafe {
-        let _ = CloseHandle(proc_handle);
-    }
-    ok && exit_code == STILL_ACTIVE_CODE
 }
 
 // ---------------------------------------------------------------------------
@@ -636,16 +608,21 @@ unsafe extern "system" fn ctrl_wnd_proc(
                     LRESULT(0)
                 }
                 CMD_RESTORE => {
+                    classic_start::restore_all();
                     restore_icon_slots_only();
                     LRESULT(1)
                 }
                 CMD_PING => {
                     let has_slot = with_state(|st| !st.slots.is_empty()).unwrap_or(false);
-                    LRESULT(if has_slot {
-                        PING_READY_HOOKED
+                    if has_slot {
+                        LRESULT(PING_READY_HOOKED)
+                    } else if classic_start::has_slots()
+                        || classic_start::has_classic_start_candidate()
+                    {
+                        LRESULT(PING_READY_CLASSIC)
                     } else {
-                        PING_READY_NO_SLOT
-                    })
+                        LRESULT(PING_READY_NO_SLOT)
+                    }
                 }
                 CMD_SET_SHELL_INTERCEPT => {
                     if cds.lpData.is_null() || cds.cbData < 14 {
@@ -681,7 +658,25 @@ unsafe extern "system" fn ctrl_wnd_proc(
                     if with_state(|st| !st.slots.is_empty()).unwrap_or(false) {
                         bits |= 1;
                     }
+                    if classic_start::has_slots() {
+                        bits |= 1 << 3;
+                    }
                     LRESULT(bits)
+                }
+                CMD_SET_CLASSIC_START_BITMAP => {
+                    if cds.lpData.is_null() || cds.cbData < 24 {
+                        return LRESULT(0);
+                    }
+                    let bytes = unsafe {
+                        std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize)
+                    };
+                    let (pid, ok) = classic_start::handle_copydata_command(bytes);
+                    let _ = with_state(|st| {
+                        if pid != 0 {
+                            st.owner_pid = pid;
+                        }
+                    });
+                    LRESULT(isize::from(ok))
                 }
                 _ => LRESULT(0),
             }
@@ -700,9 +695,10 @@ unsafe extern "system" fn ctrl_wnd_proc(
                 (st.owner_pid, slots)
             })
             .unwrap_or((0, Vec::new()));
-            if pid != 0 && !is_pid_alive(pid) {
+            if pid != 0 && !shell_hook::is_pid_alive(pid) {
                 restore_all_slots();
             } else {
+                classic_start::ensure_slots_visible();
                 for slot in active_slots {
                     // Only hide the native icon when our replacement XAML is actually mounted.
                     if slot.injected_ui.is_some() {
@@ -716,6 +712,7 @@ unsafe extern "system" fn ctrl_wnd_proc(
         }
         WM_DESTROY => {
             shell_hook::remove_hooks();
+            classic_start::restore_all();
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_WATCHDOG) };
             CTRL_HWND.store(0, Ordering::Release);
             LRESULT(0)
@@ -761,6 +758,32 @@ pub unsafe extern "system" fn DllGetClassObject(
     }
     let cf_ptr = (&CF_OBJ as *const StaticCom).cast_mut().cast::<c_void>();
     unsafe { cf_qi(cf_ptr, riid, ppv) }
+}
+
+/// # Safety
+/// Standard Win32 `WH_CALLWNDPROC` hook used once to bootstrap the control
+/// window on `Shell_TrayWnd`'s UI thread inside `explorer.exe`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn BicktopClassicHookProc(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if CLASSIC_HOOK_ATTACHED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        let mut pinned = HMODULE::default();
+        let _ = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                PCWSTR(BicktopClassicHookProc as *const () as *const u16),
+                &mut pinned,
+            )
+        };
+        ensure_ctrl_window();
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
 /// # Safety

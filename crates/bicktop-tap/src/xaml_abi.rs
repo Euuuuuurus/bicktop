@@ -12,7 +12,7 @@ use windows::Win32::System::WinRT::RoGetActivationFactory;
 use windows::core::{GUID, HRESULT, HSTRING};
 
 /// Shared CLSID used by `bicktop.exe` when calling `InitializeXamlDiagnosticsEx`.
-pub const CLSID_BICKTOP_TAP: GUID = GUID::from_u128(0x7B51_F2A8_4C3E_49E1_B8C2_9A4E_1D60_F311);
+pub const CLSID_BICKTOP_TAP: GUID = GUID::from_u128(0x7B51_F2A8_4C3E_49E1_B8C2_9A4E_1D60_F312);
 
 pub const IID_IUNKNOWN: GUID = GUID::from_u128(0x0000_0000_0000_0000_C000_0000_0000_0046);
 pub const IID_ICLASS_FACTORY: GUID = GUID::from_u128(0x0000_0001_0000_0000_C000_0000_0000_0046);

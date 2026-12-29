@@ -12,7 +12,6 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicIsize, Ordering};
 
 use bicktop_core::{Settings, TaskbarAppearance, TaskbarStartColorMode, TaskbarStartStyle};
 use windows::Win32::Foundation::{
@@ -26,14 +25,13 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumChildWindows, FindWindowW, GetClassNameW,
-    GetWindowRect, HWND_TOPMOST, IsWindow, IsWindowVisible, KillTimer, PostMessageW,
-    RegisterClassW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer,
-    SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetWindowRect, HWND_TOPMOST,
+    IsWindow, IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow,
+    ULW_ALPHA, UpdateLayeredWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::{PCWSTR, w};
 
 use super::WM_APP_START_TOGGLE;
 #[path = "taskbar_appearance.rs"]
@@ -44,8 +42,9 @@ pub(super) mod taskbar_backdrop;
 mod taskbar_tap;
 use super::taskbar_icon::{StartIconSpec, render_start_icon_bgra};
 use taskbar_appearance::{
-    apply_taskbar_appearance_policy, is_fullscreen_active, locate_taskbar_buttons_via_uia,
-    system_uses_light_taskbar, taskbar_is_left_aligned,
+    apply_taskbar_appearance_policy, find_classic_start_child, is_fullscreen_active,
+    locate_taskbar_buttons_via_uia, system_uses_light_taskbar, system_uses_taskbar_transparency,
+    taskbar_is_left_aligned,
 };
 use taskbar_backdrop::{
     BackdropPatch, DetectedIconGeometry, build_seamless_backdrop, capture_screen_rect_bgra,
@@ -56,9 +55,6 @@ const OVERLAY_CLASS: PCWSTR = w!("Bicktop.TaskbarStartButton");
 const WM_MOUSELEAVE_ID: u32 = 0x02A3;
 pub(super) const TIMER_TASKBAR_HOST: usize = 7;
 const TASKBAR_KEEPALIVE_MS: u32 = 250;
-
-static FOUND_START_HWND: AtomicIsize = AtomicIsize::new(0);
-static PREV_HIDDEN_START_HWND: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Default)]
 struct HostState {
@@ -91,7 +87,19 @@ thread_local! {
     static HOST: RefCell<HostState> = RefCell::new(HostState::default());
 }
 
-fn resolve_icon_rgb(
+pub(crate) fn is_cursor_on_start_button() -> bool {
+    let rect = HOST.with(|s| s.borrow().last_rect);
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return false;
+    }
+    let mut pt = POINT::default();
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_err() {
+        return false;
+    }
+    pt.x >= rect.left && pt.x < rect.right && pt.y >= rect.top && pt.y < rect.bottom
+}
+
+pub(super) fn resolve_icon_rgb(
     mode: TaskbarStartColorMode,
     base_color: [u8; 3],
     accent: [u8; 3],
@@ -124,8 +132,9 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
     sync_keepalive_timer(main_hwnd, should_keepalive);
     apply_taskbar_appearance(appearance);
 
+    let prefer_classic = has_classic_start_child();
     let tap_state = if start_button_enabled || intercept_win {
-        taskbar_tap::ensure_tap_attached()
+        taskbar_tap::ensure_tap_attached(prefer_classic)
     } else {
         None
     };
@@ -133,9 +142,9 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
         taskbar_tap::sync_shell_intercept(tap_hwnd, main_hwnd, intercept_win, intercept_win);
     }
 
-    if !start_button_enabled || is_fullscreen_active() {
+    if !start_button_enabled {
         taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default(), None);
-        if !start_button_enabled && let Some((tap, _)) = tap_state {
+        if let Some((tap, _)) = tap_state {
             let _ = taskbar_tap::tap_restore(tap);
         }
         restore_hidden_start_hwnd();
@@ -167,11 +176,26 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
     let accent = crate::render::resolved_accent_rgb(settings);
     let base_color = settings.taskbar_start_custom_color.channels();
 
-    // Preferred path on Windows 11 XAML taskbars: true in-tree icon replacement
-    // via bicktop_tap.dll + zero-overlay WH_MOUSE_LL click hook (zero flicker!).
+    // Path 1: ExplorerPatcher / classic Win32 taskbar native in-process subclass.
+    if start_child_hwnd != 0
+        && let Some((tap_hwnd, _)) = tap_state
+    {
+        taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default(), None);
+        restore_hidden_start_hwnd();
+        hide_overlay();
+        let opaque_bg = settings.taskbar_appearance == TaskbarAppearance::System
+            && !system_uses_taskbar_transparency();
+        if taskbar_tap::sync_classic_start_bitmaps(
+            tap_hwnd, main_hwnd, rect, settings, light, accent, base_color, opaque_bg,
+        ) {
+            HOST.with(|s| s.borrow_mut().last_rect = rect);
+            return;
+        }
+    }
+
+    // Path 2: Windows 11 XAML taskbar native in-tree icon replacement via bicktop_tap.dll.
     if start_child_hwnd == 0
-        && let Some((tap_hwnd, hooked)) = tap_state
-        && hooked
+        && let Some((tap_hwnd, taskbar_tap::TapMode::XamlHooked)) = tap_state
     {
         hide_overlay();
         let rgb = resolve_icon_rgb(
@@ -192,7 +216,12 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
     }
     taskbar_tap::sync_mouse_click_hook(false, main_hwnd, RECT::default(), None);
 
-    // Fallback: classic Win32 taskbar (hide native "Start" child) or overlay.
+    // Path 3: Legacy floating overlay fallback (only when TAP is unavailable).
+    if is_fullscreen_active() {
+        restore_hidden_start_hwnd();
+        hide_overlay();
+        return;
+    }
     let want_hide_native =
         settings.taskbar_start_style != TaskbarStartStyle::NativeClickOnly && start_child_hwnd != 0;
     let native_hidden = if want_hide_native {
@@ -670,6 +699,12 @@ fn render_overlay(hwnd: HWND, rect: RECT, spec: StartIconSpec, backdrop: Option<
     }
 }
 
+fn has_classic_start_child() -> bool {
+    unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }
+        .ok()
+        .is_some_and(|tray| find_classic_start_child(tray) != 0)
+}
+
 fn locate_start_button() -> Option<(RECT, RECT, isize)> {
     let tray = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok()?;
     if tray.0.is_null() || !unsafe { IsWindowVisible(tray) }.as_bool() {
@@ -678,15 +713,8 @@ fn locate_start_button() -> Option<(RECT, RECT, isize)> {
     let mut tray_rect = RECT::default();
     let _ = unsafe { GetWindowRect(tray, &mut tray_rect) };
 
-    // 1. Classic Win32 child window ("Start") — only if visible (or hidden by us).
-    // On Win11 XAML taskbars a legacy hidden dummy "Start" child still exists.
-    let prev_hidden = HOST.with(|s| s.borrow().hidden_start_hwnd);
-    PREV_HIDDEN_START_HWND.store(prev_hidden, Ordering::Release);
-    FOUND_START_HWND.store(0, Ordering::Release);
-    unsafe {
-        let _ = EnumChildWindows(Some(tray), Some(find_start_child), LPARAM(0));
-    }
-    let found = FOUND_START_HWND.load(Ordering::Acquire);
+    // 1. Classic Win32 / ExplorerPatcher "Start" child (also heals buttons left hidden).
+    let found = find_classic_start_child(tray);
     if found != 0 {
         let mut rect = RECT::default();
         if unsafe { GetWindowRect(HWND(found as *mut c_void), &mut rect) }.is_ok()
@@ -744,23 +772,6 @@ fn locate_start_button() -> Option<(RECT, RECT, isize)> {
         ));
     }
     None
-}
-
-unsafe extern "system" fn find_start_child(hwnd: HWND, _lparam: LPARAM) -> BOOL {
-    let mut buf = [0_u16; 64];
-    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
-    if len > 0 {
-        let name = String::from_utf16_lossy(&buf[..len as usize]);
-        if name.eq_ignore_ascii_case("Start") {
-            let is_vis = unsafe { IsWindowVisible(hwnd) }.as_bool();
-            let hidden_by_us = hwnd.0 as isize == PREV_HIDDEN_START_HWND.load(Ordering::Acquire);
-            if is_vis || hidden_by_us {
-                FOUND_START_HWND.store(hwnd.0 as isize, Ordering::Release);
-                return BOOL(0);
-            }
-        }
-    }
-    BOOL(1)
 }
 
 fn apply_taskbar_appearance(appearance: TaskbarAppearance) {

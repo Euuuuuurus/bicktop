@@ -53,14 +53,34 @@ pub(super) fn render_start_icon_bgra(
     spec: StartIconSpec,
     backdrop: Option<&[u8]>,
 ) -> Result<Vec<u8>, String> {
+    render_start_icon_core(spec, backdrop, false, false)
+}
+
+/// Renders a pure premultiplied BGRA bitmap with true `alpha = 0` background
+/// for native in-process `WM_PAINT` subclassing of classic Win32 `Start` buttons.
+pub(super) fn render_start_icon_bgra_native(
+    spec: StartIconSpec,
+    full_bleed_hover: bool,
+) -> Result<Vec<u8>, String> {
+    render_start_icon_core(spec, None, true, full_bleed_hover)
+}
+
+fn render_start_icon_core(
+    spec: StartIconSpec,
+    backdrop: Option<&[u8]>,
+    native_mode: bool,
+    full_bleed_hover: bool,
+) -> Result<Vec<u8>, String> {
     let w = spec.width.max(1);
     let h = spec.height.max(1);
 
     // Pure transparent hit-catcher leaving the native Start icon completely untouched.
     if spec.style == TaskbarStartStyle::NativeClickOnly {
         let mut pixels = vec![0_u8; (w as usize) * (h as usize) * 4];
-        for px in pixels.as_chunks_mut::<4>().0 {
-            px[3] = 1;
+        if !native_mode {
+            for px in pixels.as_chunks_mut::<4>().0 {
+                px[3] = 1;
+            }
         }
         return Ok(pixels);
     }
@@ -97,34 +117,52 @@ pub(super) fn render_start_icon_bgra(
     let brush = unsafe { target.CreateSolidColorBrush(&rgba(spec.color_rgb, 1.0), None) }
         .map_err(|e| format!("创建任务栏图标画刷失败：{e}"))?;
 
-    // Subtle native Win11-style hover / press pill centered around the icon.
+    // Subtle hover / press highlight (full-bleed on classic Win10/EP taskbars, pill on Win11).
     if spec.hovered || spec.pressed {
-        let rr = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F {
-                left: pill.0 as f32 + 1.0,
-                top: pill.1 as f32 + 1.0,
-                right: pill.2 as f32,
-                bottom: pill.3 as f32,
-            },
-            radiusX: 5.0,
-            radiusY: 5.0,
-        };
-        let (fill_col, border_col) = if spec.light_taskbar {
-            (
-                rgba([255, 255, 255], if spec.pressed { 0.40 } else { 0.58 }),
-                rgba([0, 0, 0], 0.07),
-            )
+        if full_bleed_hover {
+            let full = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: w as f32,
+                bottom: h as f32,
+            };
+            let fill_col = if spec.light_taskbar {
+                rgba([0, 0, 0], if spec.pressed { 0.10 } else { 0.06 })
+            } else {
+                rgba([255, 255, 255], if spec.pressed { 0.06 } else { 0.10 })
+            };
+            unsafe {
+                brush.SetColor(&fill_col);
+                target.FillRectangle(&full, &brush);
+            }
         } else {
-            (
-                rgba([255, 255, 255], if spec.pressed { 0.05 } else { 0.09 }),
-                rgba([255, 255, 255], if spec.pressed { 0.04 } else { 0.08 }),
-            )
-        };
-        unsafe {
-            brush.SetColor(&fill_col);
-            target.FillRoundedRectangle(&rr, &brush);
-            brush.SetColor(&border_col);
-            target.DrawRoundedRectangle(&rr, &brush, 1.0, None);
+            let rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: pill.0 as f32 + 1.0,
+                    top: pill.1 as f32 + 1.0,
+                    right: pill.2 as f32,
+                    bottom: pill.3 as f32,
+                },
+                radiusX: 5.0,
+                radiusY: 5.0,
+            };
+            let (fill_col, border_col) = if spec.light_taskbar {
+                (
+                    rgba([255, 255, 255], if spec.pressed { 0.40 } else { 0.58 }),
+                    rgba([0, 0, 0], 0.07),
+                )
+            } else {
+                (
+                    rgba([255, 255, 255], if spec.pressed { 0.05 } else { 0.09 }),
+                    rgba([255, 255, 255], if spec.pressed { 0.04 } else { 0.08 }),
+                )
+            };
+            unsafe {
+                brush.SetColor(&fill_col);
+                target.FillRoundedRectangle(&rr, &brush);
+                brush.SetColor(&border_col);
+                target.DrawRoundedRectangle(&rr, &brush, 1.0, None);
+            }
         }
     }
 
@@ -145,6 +183,9 @@ pub(super) fn render_start_icon_bgra(
     }
 
     let mut icon_bgra = surface.finish()?;
+    if native_mode {
+        return Ok(icon_bgra);
+    }
     if let Some(bg) = backdrop
         && bg.len() == icon_bgra.len()
     {
@@ -153,7 +194,7 @@ pub(super) fn render_start_icon_bgra(
         return Ok(out);
     }
 
-    // Classic Win32 taskbar path: ensure clicks anywhere across the entire Start
+    // Legacy overlay fallback: ensure clicks anywhere across the entire Start
     // button rect (including far-left margin) hit our overlay.
     for px in icon_bgra.as_chunks_mut::<4>().0 {
         px[3] = px[3].max(1);
@@ -325,5 +366,35 @@ fn draw_bicktop_logo(
         unsafe {
             target.FillRectangle(&rc, brush);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_render_preserves_transparent_corners_and_full_bleed_hover() {
+        let base = StartIconSpec {
+            width: 72,
+            height: 60,
+            style: TaskbarStartStyle::BicktopLogo,
+            color_rgb: [244, 246, 250],
+            light_taskbar: false,
+            hovered: false,
+            pressed: false,
+            icon_cx_10: 360,
+            icon_cy_10: 300,
+            icon_side_10: 260,
+            backdrop_sig: 0,
+        };
+        let idle = render_start_icon_bgra_native(base, true).expect("idle native icon");
+        assert_eq!(idle.len(), 72 * 60 * 4);
+        assert_eq!(idle[3], 0, "top-left corner must stay strictly alpha=0");
+
+        let mut hovered = base;
+        hovered.hovered = true;
+        let hv = render_start_icon_bgra_native(hovered, true).expect("hover native icon");
+        assert!(hv[3] > 0, "full-bleed hover must paint corner pixel");
     }
 }

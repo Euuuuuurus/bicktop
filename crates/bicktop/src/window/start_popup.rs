@@ -355,6 +355,9 @@ pub(super) fn hide_start_popup(hwnd: HWND, app: &mut App) {
 }
 
 pub(super) fn toggle_start_popup(hwnd: HWND, app: &mut App) {
+    if crate::start_mode::consume_blur_hide_on_start() {
+        return;
+    }
     if crate::start_mode::is_visible() && !crate::start_mode::is_exit_pending() {
         hide_start_popup(hwnd, app);
     } else {

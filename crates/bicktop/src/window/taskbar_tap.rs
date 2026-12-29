@@ -16,31 +16,60 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
-use bicktop_core::TaskbarStartStyle;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use bicktop_core::{Settings, TaskbarStartStyle};
+use windows::Win32::Foundation::{
+    FreeLibrary, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, FindWindowExW, FindWindowW, GA_ROOT, GetAncestor, GetClassNameW,
-    GetWindowThreadProcessId, HHOOK, HWND_MESSAGE, MSLLHOOKSTRUCT, PostMessageW, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WM_COPYDATA,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WindowFromPoint,
+    GetWindowThreadProcessId, HHOOK, HOOKPROC, HWND_MESSAGE, MSLLHOOKSTRUCT, PostMessageW,
+    SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetWindowsHookExW, UnhookWindowsHookEx, WH_CALLWNDPROC,
+    WH_MOUSE_LL, WM_COPYDATA, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NULL, WindowFromPoint,
 };
 use windows::core::{GUID, HRESULT, PCWSTR, s, w};
 
+use super::super::taskbar_icon::{StartIconSpec, render_start_icon_bgra_native};
 use super::super::{WM_APP_OPEN_SEARCH, WM_APP_START_TOGGLE};
 
-const CLSID_BICKTOP_TAP: GUID = GUID::from_u128(0x7B51_F2A8_4C3E_49E1_B8C2_9A4E_1D60_F311);
-const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v7");
+const CLSID_BICKTOP_TAP: GUID = GUID::from_u128(0x7B51_F2A8_4C3E_49E1_B8C2_9A4E_1D60_F312);
+const CTRL_CLASS: PCWSTR = w!("Bicktop.TaskbarTapCtrl.v8");
 const CMD_APPLY_XAML: usize = 1;
 const CMD_RESTORE: usize = 2;
 const CMD_PING: usize = 3;
 const CMD_SET_SHELL_INTERCEPT: usize = 4;
 #[allow(dead_code)]
 const CMD_PING_SHELL: usize = 5;
+const CMD_SET_CLASSIC_START_BITMAP: usize = 6;
 const PING_READY_NO_SLOT: isize = 0xB1C7;
 const PING_READY_HOOKED: isize = 0xB1C8;
+const PING_READY_CLASSIC: isize = 0xB1C9;
+const FLAG_CUSTOM_PAINT: u8 = 0x01;
+const FLAG_INTERCEPT_CLICK: u8 = 0x02;
+const FLAG_OPAQUE_BG: u8 = 0x04;
 const ATTACH_RETRY_COOLDOWN: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TapMode {
+    XamlHooked,
+    ClassicReady,
+    AttachedNoSlot,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ClassicStartKey {
+    tap_hwnd: isize,
+    main_hwnd: isize,
+    w: u32,
+    h: u32,
+    style: TaskbarStartStyle,
+    normal_rgb: [u8; 3],
+    hover_rgb: [u8; 3],
+    press_rgb: [u8; 3],
+    light: bool,
+    opaque_bg: bool,
+}
 
 type InitXamlDiagExFn =
     unsafe extern "system" fn(PCWSTR, u32, PCWSTR, PCWSTR, GUID, PCWSTR) -> HRESULT;
@@ -61,8 +90,10 @@ static SEARCH_RECT_B: AtomicI32 = AtomicI32::new(0);
 
 std::thread_local! {
     static LAST_ATTACH_FAIL: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    static LAST_TAP_HWND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
     static LAST_APPLIED_XAML: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     static LAST_SHELL_INTERCEPT: std::cell::Cell<Option<(isize, bool, bool)>> = const { std::cell::Cell::new(None) };
+    static LAST_CLASSIC_KEY: std::cell::Cell<Option<ClassicStartKey>> = const { std::cell::Cell::new(None) };
 }
 
 fn hex_rgb(rgb: [u8; 3]) -> String {
@@ -154,11 +185,12 @@ fn send_tap_cmd(hwnd: HWND, cmd: usize, payload: &[u8]) -> Option<isize> {
     }
 }
 
-/// Returns `(tap_hwnd, hooked_start_button)` when `bicktop_tap.dll` is alive inside `explorer.exe`.
-pub(crate) fn tap_ping(hwnd: HWND) -> Option<bool> {
+/// Returns the active TAP mode when `bicktop_tap.dll` is alive inside `explorer.exe`.
+pub(crate) fn tap_ping(hwnd: HWND) -> Option<TapMode> {
     match send_tap_cmd(hwnd, CMD_PING, &[]) {
-        Some(PING_READY_HOOKED) => Some(true),
-        Some(PING_READY_NO_SLOT) => Some(false),
+        Some(PING_READY_HOOKED) => Some(TapMode::XamlHooked),
+        Some(PING_READY_CLASSIC) => Some(TapMode::ClassicReady),
+        Some(PING_READY_NO_SLOT) => Some(TapMode::AttachedNoSlot),
         _ => None,
     }
 }
@@ -172,7 +204,129 @@ pub(crate) fn tap_apply_xaml(hwnd: HWND, xaml: &str) -> bool {
 
 pub(crate) fn tap_restore(hwnd: HWND) -> bool {
     LAST_APPLIED_XAML.with(|slot| *slot.borrow_mut() = None);
+    LAST_CLASSIC_KEY.with(|slot| slot.set(None));
     send_tap_cmd(hwnd, CMD_RESTORE, &[]) == Some(1)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_classic_start_bitmaps(
+    tap_hwnd: HWND,
+    main_hwnd: HWND,
+    rect: RECT,
+    settings: &Settings,
+    light: bool,
+    accent: [u8; 3],
+    base_color: [u8; 3],
+    opaque_bg: bool,
+) -> bool {
+    let w = (rect.right - rect.left).max(1) as u32;
+    let h = (rect.bottom - rect.top).max(1) as u32;
+    let normal_rgb = super::resolve_icon_rgb(
+        settings.taskbar_start_color_mode,
+        base_color,
+        accent,
+        light,
+        false,
+        false,
+    );
+    let hover_rgb = super::resolve_icon_rgb(
+        settings.taskbar_start_color_mode,
+        base_color,
+        accent,
+        light,
+        true,
+        false,
+    );
+    let press_rgb = super::resolve_icon_rgb(
+        settings.taskbar_start_color_mode,
+        base_color,
+        accent,
+        light,
+        false,
+        true,
+    );
+    let key = ClassicStartKey {
+        tap_hwnd: tap_hwnd.0 as isize,
+        main_hwnd: main_hwnd.0 as isize,
+        w,
+        h,
+        style: settings.taskbar_start_style,
+        normal_rgb,
+        hover_rgb,
+        press_rgb,
+        light,
+        opaque_bg,
+    };
+    if LAST_CLASSIC_KEY.with(|c| c.get() == Some(key)) {
+        return true;
+    }
+
+    let bg_rgb = if light { [238, 238, 238] } else { [16, 16, 16] };
+    let mut flags = FLAG_INTERCEPT_CLICK;
+    let mut payload = Vec::with_capacity(24);
+    if settings.taskbar_start_style != TaskbarStartStyle::NativeClickOnly {
+        flags |= FLAG_CUSTOM_PAINT;
+        if opaque_bg {
+            flags |= FLAG_OPAQUE_BG;
+        }
+        let cx_10 = ((w as f32 * 0.5) * 10.0)
+            .round()
+            .clamp(0.0, u16::MAX as f32) as u16;
+        let cy_10 = ((h as f32 * 0.5) * 10.0)
+            .round()
+            .clamp(0.0, u16::MAX as f32) as u16;
+        let side_10 = ((h as f32 * 0.44).max(16.0) * 10.0)
+            .round()
+            .clamp(0.0, u16::MAX as f32) as u16;
+        let mk_spec = |color_rgb, hovered, pressed| StartIconSpec {
+            width: w,
+            height: h,
+            style: settings.taskbar_start_style,
+            color_rgb,
+            light_taskbar: light,
+            hovered,
+            pressed,
+            icon_cx_10: cx_10,
+            icon_cy_10: cy_10,
+            icon_side_10: side_10,
+            backdrop_sig: 0,
+        };
+        let Ok(norm) = render_start_icon_bgra_native(mk_spec(normal_rgb, false, false), true)
+        else {
+            return false;
+        };
+        let Ok(hover) = render_start_icon_bgra_native(mk_spec(hover_rgb, true, false), true) else {
+            return false;
+        };
+        let Ok(press) = render_start_icon_bgra_native(mk_spec(press_rgb, false, true), true) else {
+            return false;
+        };
+        payload.reserve(norm.len() * 3);
+        payload.extend_from_slice(&std::process::id().to_le_bytes());
+        payload.extend_from_slice(&(main_hwnd.0 as isize as i64).to_le_bytes());
+        payload.extend_from_slice(&w.to_le_bytes());
+        payload.extend_from_slice(&h.to_le_bytes());
+        payload.push(flags);
+        payload.extend_from_slice(&bg_rgb);
+        payload.extend_from_slice(&norm);
+        payload.extend_from_slice(&hover);
+        payload.extend_from_slice(&press);
+    } else {
+        payload.extend_from_slice(&std::process::id().to_le_bytes());
+        payload.extend_from_slice(&(main_hwnd.0 as isize as i64).to_le_bytes());
+        payload.extend_from_slice(&w.to_le_bytes());
+        payload.extend_from_slice(&h.to_le_bytes());
+        payload.push(flags);
+        payload.extend_from_slice(&bg_rgb);
+    }
+
+    if send_tap_cmd(tap_hwnd, CMD_SET_CLASSIC_START_BITMAP, &payload) == Some(1) {
+        LAST_CLASSIC_KEY.with(|c| c.set(Some(key)));
+        true
+    } else {
+        LAST_CLASSIC_KEY.with(|c| c.set(None));
+        false
+    }
 }
 
 pub(crate) fn sync_tap_xaml(hwnd: HWND, style: TaskbarStartStyle, rgb: [u8; 3]) {
@@ -216,6 +370,7 @@ pub(crate) fn sync_shell_intercept(
 pub(crate) fn clear_cached_xaml() {
     LAST_APPLIED_XAML.with(|slot| *slot.borrow_mut() = None);
     LAST_SHELL_INTERCEPT.with(|slot| slot.set(None));
+    LAST_CLASSIC_KEY.with(|slot| slot.set(None));
 }
 
 fn staged_tap_dll_path() -> Option<PathBuf> {
@@ -246,13 +401,72 @@ fn to_wide_null(s: &str) -> Vec<u16> {
         .collect()
 }
 
-/// Ensures `bicktop_tap.dll` is loaded into `explorer.exe` and hooked to `StartButton`.
-/// Returns `Some((hwnd, has_hooked_slot))` if TAP is active.
-pub(crate) fn ensure_tap_attached() -> Option<(HWND, bool)> {
+fn attach_classic_tap(dll_path: &std::path::Path, tray: HWND) -> Option<(HWND, TapMode)> {
+    let mut explorer_pid = 0_u32;
+    let tray_tid = unsafe { GetWindowThreadProcessId(tray, Some(&mut explorer_pid)) };
+    if explorer_pid == 0 || tray_tid == 0 {
+        return None;
+    }
+    let dll_wide = to_wide_null(&dll_path.to_string_lossy());
+    let hmod = unsafe { LoadLibraryW(PCWSTR(dll_wide.as_ptr())) }.ok()?;
+    let proc_addr = unsafe { GetProcAddress(hmod, s!("BicktopClassicHookProc")) };
+    let Some(proc_addr) = proc_addr else {
+        unsafe {
+            let _ = FreeLibrary(hmod);
+        }
+        return None;
+    };
+    // SAFETY: Export matches standard HOOKPROC signature in `bicktop_tap`.
+    let hook_proc: HOOKPROC = Some(unsafe {
+        std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT,
+        >(proc_addr)
+    });
+    let hook =
+        unsafe { SetWindowsHookExW(WH_CALLWNDPROC, hook_proc, Some(HINSTANCE(hmod.0)), tray_tid) };
+    if let Ok(hook) = hook {
+        let mut _ignored = 0_usize;
+        let _ = unsafe {
+            SendMessageTimeoutW(
+                tray,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                500,
+                Some(&mut _ignored),
+            )
+        };
+        let _ = unsafe { UnhookWindowsHookEx(hook) };
+    }
+    unsafe {
+        let _ = FreeLibrary(hmod);
+    }
+    for _ in 0..5 {
+        if let Some(hwnd) = find_tap_hwnd()
+            && let Some(mode) = tap_ping(hwnd)
+        {
+            LAST_ATTACH_FAIL.with(|c| c.set(None));
+            LAST_TAP_HWND.with(|c| c.set(hwnd.0 as isize));
+            return Some((hwnd, mode));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+/// Ensures `bicktop_tap.dll` is loaded into `explorer.exe` and hooked to `StartButton`
+/// or the classic ExplorerPatcher/Win10 `Start` child window.
+pub(crate) fn ensure_tap_attached(prefer_classic: bool) -> Option<(HWND, TapMode)> {
     if let Some(hwnd) = find_tap_hwnd()
-        && let Some(hooked) = tap_ping(hwnd)
+        && let Some(mode) = tap_ping(hwnd)
     {
-        return Some((hwnd, hooked));
+        let raw = hwnd.0 as isize;
+        if LAST_TAP_HWND.with(|c| c.replace(raw)) != raw {
+            clear_cached_xaml();
+        }
+        return Some((hwnd, mode));
     }
 
     if let Some(last_fail) = LAST_ATTACH_FAIL.with(|c| c.get())
@@ -269,63 +483,80 @@ pub(crate) fn ensure_tap_attached() -> Option<(HWND, bool)> {
     if tray.0.is_null() {
         return None;
     }
+
+    if prefer_classic {
+        if let Some(res) = attach_classic_tap(&dll_path, tray) {
+            return Some(res);
+        }
+        LAST_ATTACH_FAIL.with(|c| c.set(Some(Instant::now())));
+        return None;
+    }
+
     let mut explorer_pid = 0_u32;
     let _ = unsafe { GetWindowThreadProcessId(tray, Some(&mut explorer_pid)) };
     if explorer_pid == 0 {
         return None;
     }
 
-    let xaml_mod = unsafe { LoadLibraryW(w!("Windows.UI.Xaml.dll")) }.ok()?;
-    let proc_addr = unsafe { GetProcAddress(xaml_mod, s!("InitializeXamlDiagnosticsEx")) }?;
-    // SAFETY: Signature matches Windows SDK `xamlOM.h`.
-    let init_fn: InitXamlDiagExFn = unsafe { std::mem::transmute(proc_addr) };
+    if let Ok(xaml_mod) = unsafe { LoadLibraryW(w!("Windows.UI.Xaml.dll")) }
+        && let Some(proc_addr) =
+            unsafe { GetProcAddress(xaml_mod, s!("InitializeXamlDiagnosticsEx")) }
+    {
+        // SAFETY: Signature matches Windows SDK `xamlOM.h`.
+        let init_fn: InitXamlDiagExFn = unsafe { std::mem::transmute(proc_addr) };
+        let dll_wide = to_wide_null(&dll_path.to_string_lossy());
+        let err_not_found = HRESULT(0x8007_0490_u32 as i32);
+        let init_fn_addr = init_fn as usize;
+        let mut consecutive_not_found = 0_u32;
+        for idx in 1..=16_u32 {
+            let ep = to_wide_null(&format!("VisualDiagConnection{idx}"));
+            let dll_copy = dll_wide.clone();
+            let hr = std::thread::spawn(move || {
+                let f: InitXamlDiagExFn = unsafe { std::mem::transmute(init_fn_addr) };
+                unsafe {
+                    f(
+                        PCWSTR(ep.as_ptr()),
+                        explorer_pid,
+                        PCWSTR::null(),
+                        PCWSTR(dll_copy.as_ptr()),
+                        CLSID_BICKTOP_TAP,
+                        PCWSTR::null(),
+                    )
+                }
+            })
+            .join()
+            .unwrap_or(HRESULT(-1));
 
-    let dll_wide = to_wide_null(&dll_path.to_string_lossy());
-    let err_not_found = HRESULT(0x8007_0490_u32 as i32);
-    let init_fn_addr = init_fn as usize;
-    let mut consecutive_not_found = 0_u32;
-    for idx in 1..=16_u32 {
-        let ep = to_wide_null(&format!("VisualDiagConnection{idx}"));
-        let dll_copy = dll_wide.clone();
-        // Windows.UI.Xaml caches per-thread XAML diagnostics init state; run each
-        // connection attempt on a fresh thread and pass null for optional strings.
-        let hr = std::thread::spawn(move || {
-            // SAFETY: Function pointer came from Windows.UI.Xaml.dll::InitializeXamlDiagnosticsEx.
-            let f: InitXamlDiagExFn = unsafe { std::mem::transmute(init_fn_addr) };
-            unsafe {
-                f(
-                    PCWSTR(ep.as_ptr()),
-                    explorer_pid,
-                    PCWSTR::null(),
-                    PCWSTR(dll_copy.as_ptr()),
-                    CLSID_BICKTOP_TAP,
-                    PCWSTR::null(),
-                )
+            if hr == err_not_found {
+                consecutive_not_found += 1;
+                if consecutive_not_found >= 4 {
+                    break;
+                }
+                continue;
             }
-        })
-        .join()
-        .unwrap_or(HRESULT(-1));
+            consecutive_not_found = 0;
+            if hr.is_err() {
+                continue;
+            }
+            for _ in 0..30 {
+                if let Some(hwnd) = find_tap_hwnd()
+                    && tap_ping(hwnd) == Some(TapMode::XamlHooked)
+                {
+                    LAST_ATTACH_FAIL.with(|c| c.set(None));
+                    let raw = hwnd.0 as isize;
+                    if LAST_TAP_HWND.with(|c| c.replace(raw)) != raw {
+                        clear_cached_xaml();
+                    }
+                    return Some((hwnd, TapMode::XamlHooked));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
 
-        if hr == err_not_found {
-            consecutive_not_found += 1;
-            if consecutive_not_found >= 4 {
-                break;
-            }
-            continue;
-        }
-        consecutive_not_found = 0;
-        if hr.is_err() {
-            continue;
-        }
-        for _ in 0..30 {
-            if let Some(hwnd) = find_tap_hwnd()
-                && tap_ping(hwnd) == Some(true)
-            {
-                LAST_ATTACH_FAIL.with(|c| c.set(None));
-                return Some((hwnd, true));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    // Fallback: attach via WH_CALLWNDPROC so in-process shell hotkey interception works.
+    if let Some(res) = attach_classic_tap(&dll_path, tray) {
+        return Some(res);
     }
 
     LAST_ATTACH_FAIL.with(|c| c.set(Some(Instant::now())));
