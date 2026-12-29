@@ -34,8 +34,8 @@ pub(super) fn generate_glass_rim_bgra(
     let r = corner_radius_px.clamp(0.0, hx.min(hy));
     let bevel = bevel_px.clamp(3.0, 96.0).min((hx.min(hy) - 0.5).max(3.0));
     let band = (bevel + 2.0).ceil() as usize;
-    let disp = dispersion.clamp(0.0, 2.0);
-    let glare_k = glare_intensity.clamp(0.0, 2.0);
+    let disp = dispersion.clamp(0.0, 10.0);
+    let glare_k = glare_intensity.clamp(0.0, 3.0);
     let eps = 0.75_f32;
     // Primary top-left overhead light at -42° (normalized).
     let lx = -0.743_145_f32;
@@ -78,11 +78,14 @@ pub(super) fn generate_glass_rim_bgra(
             let dot_pos = (nx * lx + ny * ly).max(0.0);
             let dot_neg = (-nx * lx - ny * ly).max(0.0);
             let rim_falloff = (1.0 - t).powf(1.3);
-            let glare = (dot_pos.powf(3.0) + 0.65 * dot_neg.powf(3.2)) * rim_falloff * glare_k;
+            let glare_lobe = (dot_pos.powf(3.0) + 0.65 * dot_neg.powf(3.2)) * rim_falloff;
 
             // Subtle crisp outer white specular crest right along the boundary.
             let lip = (1.0 - inside_d / (if is_tile { 2.0 } else { 2.4 })).clamp(0.0, 1.0);
-            let white_a = ((fresnel * 0.42 + glare * 0.85 + lip * 0.34) * crest_scale * edge_aa)
+            let white_a = ((fresnel * 0.42 + glare_lobe * 0.85 + lip * 0.34)
+                * glare_k
+                * crest_scale
+                * edge_aa)
                 .clamp(0.0, 0.92);
 
             // Chromatic prism fringe (ice-cyan on top-left vs warm champagne on bottom-right).
@@ -110,7 +113,7 @@ pub(super) fn generate_glass_rim_bgra(
 
             // Soft 1.2 px dark micro-contrast edge underneath bright crest.
             let micro = if inside_d < 1.3 {
-                contrast_alpha * (1.0 - inside_d / 1.3) * edge_aa
+                contrast_alpha * (1.0 - inside_d / 1.3) * edge_aa * (glare_k * 2.0).clamp(0.0, 1.0)
             } else {
                 0.0
             };
@@ -145,8 +148,8 @@ pub(super) fn quantize_glass_key(
         h: h.max(1),
         r_q: (radius_px.clamp(0.0, 200.0) * 2.0).round() as u16,
         bevel_q: (bevel_px.clamp(0.0, 200.0) * 2.0).round() as u16,
-        disp_q: (dispersion.clamp(0.0, 2.0) * 100.0).round() as u16,
-        glare_q: (glare_intensity.clamp(0.0, 2.0) * 100.0).round() as u16,
+        disp_q: (dispersion.clamp(0.0, 10.0) * 100.0).round() as u16,
+        glare_q: (glare_intensity.clamp(0.0, 3.0) * 100.0).round() as u16,
         is_tile,
     }
 }
@@ -355,5 +358,18 @@ impl<'a> Painter<'a> {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_glare_and_dispersion_produce_fully_transparent_rim() {
+        let zero = generate_glass_rim_bgra(120, 80, 16.0, 20.0, 0.0, 0.0, true);
+        assert!(zero.as_chunks::<4>().0.iter().all(|px| px[3] == 0));
+        let lit = generate_glass_rim_bgra(120, 80, 16.0, 20.0, 0.0, 1.0, true);
+        assert!(lit.as_chunks::<4>().0.iter().any(|px| px[3] > 20));
     }
 }

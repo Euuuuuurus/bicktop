@@ -265,9 +265,9 @@ float4 ps_main(VSOut input) : SV_Target {
         float dotPos = max(dot(n2, L), 0.0);
         float dotNeg = max(dot(-n2, L), 0.0);
         float falloff = pow(1.0 - t, 1.35);
-        float glare = (pow(dotPos, 3.0) + 0.65 * pow(dotNeg, 3.2)) * falloff * activeGlare;
+        float glareLobe = (pow(dotPos, 3.0) + 0.65 * pow(dotNeg, 3.2)) * falloff;
         float lip = saturate(1.0 - localInside / 2.2);
-        float whiteGlow = saturate(fresnel * 0.32 + glare * 0.68 + lip * 0.25);
+        float whiteGlow = saturate((fresnel * 0.32 + glareLobe * 0.68 + lip * 0.25) * activeGlare);
         col = lerp(col, float3(1.0, 1.0, 1.0), whiteGlow * 0.72);
 
         if (activeDispersion > 0.01) {
@@ -279,7 +279,7 @@ float4 ps_main(VSOut input) : SV_Target {
         }
 
         if (insideD < 1.3) {
-            float micro = 0.20 * (1.0 - insideD / 1.3);
+            float micro = 0.20 * (1.0 - insideD / 1.3) * saturate(activeGlare * 2.0);
             col = lerp(col, float3(0.04, 0.06, 0.08), micro);
         }
     }
