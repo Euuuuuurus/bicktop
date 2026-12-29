@@ -21,8 +21,7 @@ use bicktop_core::{
     live_tile_next_wake_ms, live_tile_visual, merge_desktop_tiles, move_search_selection,
     nav_control_progress, nav_pressed_scale, resize_tiles, resolve_group_drag_target,
     scrollbar_opacity, search_tiles, size_transition::SizeTransitionState, smooth_scroll_is_active,
-    smooth_scroll_step, submenu_safe_triangle, tile_press_enter_scale, unpin_tile,
-    visible_tile_indices,
+    submenu_safe_triangle, tile_press_enter_scale, unpin_tile, visible_tile_indices,
 };
 #[cfg(test)]
 use bicktop_core::{DEFAULT_GROUP_UNITS, GROUP_COLUMN_GAP_DIP, grid_width_dip, group_column_count};
@@ -507,6 +506,8 @@ pub struct App {
     pub animation_kind: AnimationKind,
     pub animation_elapsed_ms: u32,
     pub animation_duration_ms: u32,
+    pub animation_elapsed_secs: f64,
+    pub animation_duration_secs: f64,
     pub timer_animation_running: bool,
     pub system_animations_enabled: bool,
     pub tile_reveal: TileRevealState,
@@ -527,6 +528,7 @@ pub struct App {
     pub folder_scrollbar_hovered_key: Option<String>,
     pub folder_scrollbar_idle_ms: HashMap<String, u32>,
     last_raw_clock_update: Option<Instant>,
+    pub(crate) raw_clock_remainder_secs: f64,
     pub icons: IconService,
     pub wallpaper: WallpaperCache,
     pub settings_pending: bool,

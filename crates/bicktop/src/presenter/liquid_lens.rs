@@ -146,7 +146,7 @@ impl LensDisplacementSurface {
         let width = width.max(1);
         let height = height.max(1);
         let pixels = generate_bezel_displacement_bgra(width, height, corner_radius_px);
-        let swap_chain = super::create_composition_swap_chain(device, width, height)?;
+        let (swap_chain, _) = super::create_composition_swap_chain(device, width, height)?;
 
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,

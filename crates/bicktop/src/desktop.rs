@@ -264,6 +264,64 @@ impl DesktopRuntime {
         Ok(())
     }
 
+    #[must_use]
+    pub fn frame_latency_waitable_object(&self) -> Option<windows::Win32::Foundation::HANDLE> {
+        self.presenter
+            .as_ref()
+            .and_then(Presenter::frame_latency_waitable_object)
+    }
+
+    pub fn present_live(&mut self, app: &crate::app::App, vsync: bool) -> Result<(), String> {
+        let Some(hwnd) = self.hwnd else {
+            return Err("桌面窗口句柄不可用".to_owned());
+        };
+        let width = app.width.max(1) as u32;
+        let height = app.height.max(1) as u32;
+        let matches = self
+            .presenter
+            .as_ref()
+            .is_some_and(|p| p.matches_dimensions(width, height));
+        if !matches {
+            self.presenter = Some(Presenter::create(hwnd, width, height)?);
+        }
+        let can_gpu = !crate::render::frame_trace_enabled()
+            && self
+                .presenter
+                .as_ref()
+                .is_some_and(Presenter::supports_gpu_direct_render);
+        if can_gpu {
+            let model = crate::render::build_live_model(app, false);
+            let first = self
+                .presenter
+                .as_mut()
+                .expect("presenter initialized")
+                .present_live_gpu(&model, vsync);
+            match first {
+                Ok(()) => return Ok(()),
+                Err(PresentError::DeviceLost) => {
+                    self.presenter = None;
+                    self.presenter = Some(Presenter::create(hwnd, width, height)?);
+                    if self
+                        .presenter
+                        .as_mut()
+                        .expect("retry presenter initialized")
+                        .present_live_gpu(&model, vsync)
+                        .is_ok()
+                    {
+                        return Ok(());
+                    }
+                }
+                Err(PresentError::Other(_)) => {}
+            }
+        }
+        let Some(frame) = crate::render::Frame::render_live(app, false) else {
+            return Err("桌面帧渲染失败".to_owned());
+        };
+        let res = self.present_frame(&frame);
+        frame.recycle();
+        res
+    }
+
     pub fn present_frame(&mut self, frame: &Frame) -> Result<(), String> {
         let Some(hwnd) = self.hwnd else {
             return Err("桌面窗口句柄不可用".to_owned());

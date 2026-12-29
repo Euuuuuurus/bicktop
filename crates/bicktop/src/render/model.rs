@@ -43,8 +43,7 @@ impl Frame {
     }
 
     pub fn render_live(app: &App, gpu_window_motion: bool) -> Option<Self> {
-        let mut model = RenderModel::from_app(app);
-        model.gpu_window_motion = gpu_window_motion && !frame_trace_enabled();
+        let model = build_live_model(app, gpu_window_motion);
         let frame = Self::render_model(&model).ok()?;
         capture_motion_frame(&frame);
         Some(frame)
@@ -90,20 +89,19 @@ impl Frame {
                 *slot = Some(RenderCache::new(model.width, model.height)?);
             }
             let cache = slot.as_mut().expect("render cache was initialized");
-            let wallpaper_sync = cache
-                .resources
-                .sync_wallpaper(cache.surface.target(), model);
             cache.surface.begin_draw();
-            let draw_result = wallpaper_sync.and_then(|()| {
-                let mut painter =
-                    Painter::new(cache.surface.target(), &cache.text, &cache.resources, model);
-                painter.draw(model)
-            });
+            let draw_result = draw_model_to_target(
+                cache.surface.target(),
+                &cache.text,
+                &mut cache.resources,
+                model,
+                false,
+            );
             let mut pixels = std::mem::take(&mut cache.recycled_pixels);
             let pixels_result = cache.surface.finish_into(&mut pixels);
             let result = match (draw_result, pixels_result) {
                 (Err(error), _) => Err(error),
-                (Ok(()), Ok(())) => {
+                (Ok(_), Ok(())) => {
                     super::shape_mask::apply_window_shape_mask(&mut pixels, model);
                     Ok(Self {
                         width: model.width,
@@ -112,7 +110,7 @@ impl Frame {
                         backdrop_motion,
                     })
                 }
-                (Ok(()), Err(error)) => Err(error),
+                (Ok(_), Err(error)) => Err(error),
             };
             if result.is_err() {
                 *slot = None;
@@ -171,6 +169,68 @@ impl Frame {
     pub(crate) const fn backdrop_motion(&self) -> BackdropMotion {
         self.backdrop_motion
     }
+}
+
+pub(crate) fn build_live_model(app: &App, gpu_window_motion: bool) -> RenderModel<'_> {
+    let mut model = RenderModel::from_app(app);
+    model.gpu_window_motion = gpu_window_motion && !frame_trace_enabled();
+    model
+}
+
+/// Renders `model` onto an arbitrary live Direct2D render target (WIC or GPU
+/// swap chain back buffer). When `apply_gpu_shape_mask` is true, Start-mode
+/// rounded corners are applied on the GPU via a cached geometric layer mask.
+pub(crate) fn draw_model_to_target(
+    target: &ID2D1RenderTarget,
+    text: &TextRenderer,
+    resources: &mut cache::RenderResources,
+    model: &RenderModel<'_>,
+    apply_gpu_shape_mask: bool,
+) -> Result<BackdropMotion, String> {
+    resources.sync_wallpaper(target, model)?;
+    let mask_radius = if apply_gpu_shape_mask {
+        super::shape_mask::window_corner_radius_px(model)
+    } else {
+        0.0
+    };
+    let mask_geom = if mask_radius > 0.5 {
+        Some(resources.window_mask_geometry(model.width, model.height, mask_radius)?)
+    } else {
+        None
+    };
+    let mask_pushed = if let Some(geom) = mask_geom.as_ref() {
+        let mask: ID2D1Geometry = geom
+            .cast()
+            .map_err(|error| format!("转换窗口圆角遮罩失败：{error}"))?;
+        let params = D2D1_LAYER_PARAMETERS {
+            contentBounds: rect(0.0, 0.0, model.width as f32, model.height as f32),
+            geometricMask: ManuallyDrop::new(Some(mask)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS_NONE,
+        };
+        // SAFETY: `target` is inside BeginDraw/EndDraw and the layer belongs to it.
+        unsafe {
+            target.PushLayer(&params, &resources.window_mask_layer);
+            let _ = ManuallyDrop::into_inner(params.geometricMask);
+            let _ = ManuallyDrop::into_inner(params.opacityBrush);
+        }
+        true
+    } else {
+        false
+    };
+    let draw_result = {
+        let mut painter = Painter::new(target, text, resources, model);
+        painter.draw(model)
+    };
+    if mask_pushed {
+        // SAFETY: Balances the PushLayer call above on every path.
+        unsafe { target.PopLayer() };
+    }
+    draw_result?;
+    Ok(backdrop_motion(model))
 }
 
 pub(crate) fn current_window_motion(app: &App) -> BackdropMotion {

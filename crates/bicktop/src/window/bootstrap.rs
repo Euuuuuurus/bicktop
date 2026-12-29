@@ -177,13 +177,74 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     let mut message = MSG::default();
     update_diagnostic_title(hwnd, &initial);
-    // SAFETY: The standard Win32 message loop; GetMessageW returns 0 on quit
-    // and -1 on error, both of which end the loop.
-    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-        // SAFETY: `message` was populated by GetMessageW.
-        unsafe {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+    // SAFETY: Hardware-VSync message loop. When idle or hidden it blocks in
+    // GetMessageW at 0% CPU; while animating on a visible waitable swap chain
+    // it wakes at the monitor's exact refresh rate with zero input latency.
+    'msg_loop: loop {
+        while unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                &mut message,
+                None,
+                0,
+                0,
+                windows::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+            )
+        }
+        .as_bool()
+        {
+            if message.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
+                break 'msg_loop;
+            }
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        if let Some(waitable) = waitable_vsync_handle(&initial) {
+            let handles = [waitable];
+            let waited = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::MsgWaitForMultipleObjectsEx(
+                    Some(&handles),
+                    50,
+                    windows::Win32::UI::WindowsAndMessaging::QS_ALLINPUT,
+                    windows::Win32::UI::WindowsAndMessaging::MWMO_INPUTAVAILABLE,
+                )
+            };
+            if waited == windows::Win32::Foundation::WAIT_OBJECT_0
+                || waited == windows::Win32::Foundation::WAIT_TIMEOUT
+            {
+                while unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                        &mut message,
+                        None,
+                        0,
+                        0,
+                        windows::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+                    )
+                }
+                .as_bool()
+                {
+                    if message.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
+                        break 'msg_loop;
+                    }
+                    unsafe {
+                        let _ = TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                }
+                if initial.needs_continuous_frames() {
+                    tick_vsync_animation_frame(hwnd, &mut initial);
+                }
+            }
+        } else {
+            let res = unsafe { GetMessageW(&mut message, None, 0, 0) }.0;
+            if res <= 0 {
+                break;
+            }
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
     }
 

@@ -10,6 +10,7 @@ impl<'a> Painter<'a> {
         Self {
             target,
             text,
+            resources,
             factory: &resources.factory,
             solid: &resources.solid,
             left_bg: &resources.left_bg,

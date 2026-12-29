@@ -264,37 +264,16 @@ impl<'a> Painter<'a> {
         image: &IconPixels,
         bounds: D2D_RECT_F,
     ) -> Result<(), String> {
-        let properties = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-        };
-        let size = D2D_SIZE_U {
-            width: image.width,
-            height: image.height,
-        };
-        let pitch = image.width.saturating_mul(4);
-        // SAFETY: `image` was validated to contain exactly
-        // `width * height * 4` top-down premultiplied BGRA bytes, and the
-        // Direct2D target is alive on this UI thread. CreateBitmap copies the
-        // source pixels before this call returns.
-        let bitmap = unsafe {
-            self.target
-                .CreateBitmap(size, Some(image.pixels.as_ptr().cast()), pitch, &properties)
-        }
-        .map_err(|error| format!("创建 Direct2D 图标位图失败：{error}"))?;
+        let bitmap = self
+            .resources
+            .get_or_create_icon_bitmap(self.target, image)?;
         let destination = rect(
             bounds.left.round(),
             bounds.top.round(),
             bounds.right.round(),
             bounds.bottom.round(),
         );
-        // SAFETY: The bitmap and target are live, the destination contains
-        // finite device-pixel coordinates, and the bitmap is released after
-        // the draw command has been recorded.
+        // SAFETY: The cached bitmap and target share this UI thread and device.
         unsafe {
             self.target.DrawBitmap(
                 &bitmap,

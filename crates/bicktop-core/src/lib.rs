@@ -34,8 +34,8 @@ pub use anim::{
     nav_panel_exit_opacity, nav_power_enter_offset_dip, nav_pressed_scale, nav_view_ease,
     nav_view_enter_offset_dip, nav_view_enter_progress, nav_view_exit_opacity,
     press_rebound_duration_ms, scrollbar_opacity, smooth_scroll_is_active, smooth_scroll_step,
-    stable_live_tile_hash, tile_press_enter_scale, tile_press_rebound_scale,
-    tile_press_rebound_scale_from,
+    smooth_scroll_step_f32, stable_live_tile_hash, tile_press_enter_scale,
+    tile_press_rebound_scale, tile_press_rebound_scale_from,
 };
 pub use background::{
     BackgroundEffect, BackgroundFit, BackgroundSource, PixelRect, PixelSize, WallpaperPosition,

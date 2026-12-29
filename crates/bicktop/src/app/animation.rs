@@ -25,6 +25,8 @@ impl App {
         if scale <= 0.0 {
             self.animation_duration_ms = duration_ms.max(1);
             self.animation_elapsed_ms = self.animation_duration_ms;
+            self.animation_duration_secs = f64::from(self.animation_duration_ms) / 1000.0;
+            self.animation_elapsed_secs = self.animation_duration_secs;
         } else {
             self.animation_duration_ms = ((duration_ms as f32) / scale).round().max(1.0) as u32;
             let start_progress = match (kind, previous_visible) {
@@ -32,6 +34,9 @@ impl App {
                 (AnimationKind::StartClose, Some(visible)) => 1.0 - visible,
                 _ => 0.0,
             };
+            self.animation_duration_secs = f64::from(self.animation_duration_ms) / 1000.0;
+            self.animation_elapsed_secs =
+                f64::from(start_progress.clamp(0.0, 1.0)) * self.animation_duration_secs;
             self.animation_elapsed_ms =
                 (start_progress.clamp(0.0, 1.0) * self.animation_duration_ms as f32).round() as u32;
         }
@@ -51,11 +56,9 @@ impl App {
     /// The full elapsed duration feeds live tiles and scrollbar idle clocks,
     /// while visual transitions cap long stalls to keep catch-up frames sane.
     pub fn advance_animation_at(&mut self, now: Instant) -> bool {
-        let raw_delta_ms = self.consume_raw_clock_ms(now);
-        let changed = self.advance_animation_timelines(raw_delta_ms);
-        let menu_changed = self.advance_context_menu_hover(now);
-        let status_changed = self.advance_status_toast(now);
-        changed || menu_changed || status_changed
+        let (raw_dt_secs, raw_delta_ms) = self.consume_raw_clock_secs(now);
+        let changed = self.advance_animation_timelines_f64(raw_dt_secs, raw_delta_ms);
+        changed | self.advance_context_menu_hover(now) | self.advance_status_toast(now)
     }
 
     pub fn advance_status_toast(&mut self, now: Instant) -> bool {
@@ -107,24 +110,44 @@ impl App {
         }
     }
 
-    pub(super) fn advance_animation_timelines(&mut self, raw_delta_ms: u32) -> bool {
+    pub(super) fn advance_animation_timelines_f64(
+        &mut self,
+        raw_dt_secs: f64,
+        raw_delta_ms: u32,
+    ) -> bool {
         let delta_ms = raw_delta_ms.min(250);
+        let dt_secs = raw_dt_secs.clamp(0.0, 0.25);
+        let dt_ms_f32 = (dt_secs * 1000.0) as f32;
         let mut changed = self.advance_raw_clocks(raw_delta_ms);
 
         if self.animation_active() {
-            let anim_step = if self.animation_elapsed_ms > 0
-                && matches!(
-                    self.animation_kind,
-                    AnimationKind::StartOpen | AnimationKind::StartClose
-                ) {
-                delta_ms.min(33)
+            let is_start = matches!(
+                self.animation_kind,
+                AnimationKind::StartOpen | AnimationKind::StartClose
+            );
+            if self.animation_duration_secs > 0.0 {
+                let step = if self.animation_elapsed_secs > 0.0 && is_start {
+                    dt_secs.min(0.033)
+                } else {
+                    dt_secs
+                };
+                self.animation_elapsed_secs =
+                    (self.animation_elapsed_secs + step).min(self.animation_duration_secs);
+                self.animation_elapsed_ms = (self.animation_elapsed_secs * 1000.0)
+                    .round()
+                    .min(f64::from(self.animation_duration_ms))
+                    as u32;
             } else {
-                delta_ms
-            };
-            self.animation_elapsed_ms = self
-                .animation_elapsed_ms
-                .saturating_add(anim_step)
-                .min(self.animation_duration_ms);
+                let step = if self.animation_elapsed_ms > 0 && is_start {
+                    delta_ms.min(33)
+                } else {
+                    delta_ms
+                };
+                self.animation_elapsed_ms = self
+                    .animation_elapsed_ms
+                    .saturating_add(step)
+                    .min(self.animation_duration_ms);
+            }
             changed = true;
         }
         if self.tile_folder_expand_elapsed_ms < self.tile_folder_expand_duration_ms {
@@ -422,15 +445,15 @@ impl App {
         if self.wallpaper.advance(delta_ms) {
             changed = true;
         }
-        if self.advance_list_smooth_scroll(delta_ms) {
+        if self.advance_list_smooth_scroll(dt_ms_f32) {
             self.sync_visible_icons();
             changed = true;
         }
-        if self.advance_canvas_smooth_scroll(delta_ms) {
+        if self.advance_canvas_smooth_scroll(dt_ms_f32) {
             self.refresh_visible_folder_snapshots();
             changed = true;
         }
-        if self.advance_folder_list_smooth_scroll(delta_ms) {
+        if self.advance_folder_list_smooth_scroll(dt_ms_f32) {
             self.refresh_visible_folder_snapshots();
             changed = true;
         }
@@ -484,24 +507,27 @@ impl App {
         raw_delta > 0 && self.advance_raw_clocks(raw_delta)
     }
 
-    pub(super) fn advance_canvas_smooth_scroll(&mut self, delta_ms: u32) -> bool {
-        let maximum = self.geometry().grid.max_scroll_dip(&self.tile_board);
-        let target = if self.scroll_target_dip.is_finite() {
-            self.scroll_target_dip.clamp(0.0, maximum)
+    fn step_scroll_axis(
+        current: f32,
+        target: f32,
+        maximum: f32,
+        delta_ms: f32,
+        scale: f32,
+    ) -> (f32, f32, bool) {
+        let target = if target.is_finite() {
+            target.clamp(0.0, maximum)
         } else {
             0.0
         };
-        let current = if self.scroll_dip.is_finite() {
-            self.scroll_dip.clamp(0.0, maximum)
+        let current = if current.is_finite() {
+            current.clamp(0.0, maximum)
         } else {
             target
         };
-        self.scroll_target_dip = target;
-        let scale = self.animation_scale();
         let next = if scale <= 0.0 {
             target
         } else {
-            smooth_scroll_step(
+            bicktop_core::smooth_scroll_step_f32(
                 current,
                 target,
                 delta_ms,
@@ -513,81 +539,57 @@ impl App {
         } else {
             target
         };
-        let changed = (next - current).abs() > 0.001;
+        (next, target, (next - current).abs() > 0.001)
+    }
+
+    pub(super) fn advance_canvas_smooth_scroll(&mut self, delta_ms: f32) -> bool {
+        let maximum = self.geometry().grid.max_scroll_dip(&self.tile_board);
+        let (next, target, changed) = Self::step_scroll_axis(
+            self.scroll_dip,
+            self.scroll_target_dip,
+            maximum,
+            delta_ms,
+            self.animation_scale(),
+        );
+        self.scroll_target_dip = target;
         self.scroll_dip = next;
         changed
     }
 
-    pub(super) fn advance_list_smooth_scroll(&mut self, delta_ms: u32) -> bool {
+    pub(super) fn advance_list_smooth_scroll(&mut self, delta_ms: f32) -> bool {
         if self.view_mode == ViewMode::Tiles {
             return false;
         }
         let maximum = self.list_max_scroll_dip();
-        let target = if self.list_scroll_target_dip.is_finite() {
-            self.list_scroll_target_dip.clamp(0.0, maximum)
-        } else {
-            0.0
-        };
-        let current = if self.list_scroll_dip.is_finite() {
-            self.list_scroll_dip.clamp(0.0, maximum)
-        } else {
-            target
-        };
+        let (next, target, changed) = Self::step_scroll_axis(
+            self.list_scroll_dip,
+            self.list_scroll_target_dip,
+            maximum,
+            delta_ms,
+            self.animation_scale(),
+        );
         self.list_scroll_target_dip = target;
-        let scale = self.animation_scale();
-        let next = if scale <= 0.0 {
-            target
-        } else {
-            smooth_scroll_step(
-                current,
-                target,
-                delta_ms,
-                bicktop_core::tile_ui::SMOOTH_SCROLL_TIME_CONSTANT_MS / scale,
-            )
-        };
-        let next = if smooth_scroll_is_active(next, target) {
-            next
-        } else {
-            target
-        };
-        let changed = (next - current).abs() > 0.001;
         self.list_scroll_dip = next;
         changed
     }
 
-    pub(super) fn advance_folder_list_smooth_scroll(&mut self, delta_ms: u32) -> bool {
+    pub(super) fn advance_folder_list_smooth_scroll(&mut self, delta_ms: f32) -> bool {
         let layouts = self.folder_list_layouts();
         let scale = self.animation_scale();
         let mut changed = false;
         let mut retained = HashSet::with_capacity(layouts.len());
         for (key, layout) in layouts {
             retained.insert(key.clone());
-            let target = layout.clamp_scroll(
-                self.folder_list_scroll_targets
-                    .get(&key)
-                    .copied()
-                    .unwrap_or(0.0),
-            );
-            let current =
-                layout.clamp_scroll(self.folder_list_scroll.get(&key).copied().unwrap_or(target));
-            let next = if scale <= 0.0 {
-                target
-            } else {
-                smooth_scroll_step(
-                    current,
-                    target,
-                    delta_ms,
-                    bicktop_core::tile_ui::SMOOTH_SCROLL_TIME_CONSTANT_MS / scale,
-                )
-            };
-            let next = if smooth_scroll_is_active(next, target) {
-                next
-            } else {
-                target
-            };
-            if (next - current).abs() > 0.001 {
-                changed = true;
-            }
+            let max_s = layout.clamp_scroll(f32::INFINITY);
+            let raw_t = self
+                .folder_list_scroll_targets
+                .get(&key)
+                .copied()
+                .unwrap_or(0.0);
+            let raw_c = self.folder_list_scroll.get(&key).copied().unwrap_or(raw_t);
+            let (next, target, moved) =
+                Self::step_scroll_axis(raw_c, raw_t, max_s, delta_ms, scale);
+            changed |= moved;
             if target <= 0.01 {
                 self.folder_list_scroll_targets.remove(&key);
             } else {
@@ -775,11 +777,19 @@ impl App {
     #[must_use]
     pub fn animation_active(&self) -> bool {
         self.animation_kind != AnimationKind::None
-            && self.animation_elapsed_ms < self.animation_duration_ms
+            && if self.animation_duration_secs > 0.0 {
+                self.animation_elapsed_secs < self.animation_duration_secs
+            } else {
+                self.animation_elapsed_ms < self.animation_duration_ms
+            }
     }
 
     #[must_use]
     pub fn animation_progress(&self) -> f32 {
+        if self.animation_duration_secs > 0.0 {
+            return (self.animation_elapsed_secs / self.animation_duration_secs).clamp(0.0, 1.0)
+                as f32;
+        }
         if self.animation_duration_ms == 0 {
             return 1.0;
         }

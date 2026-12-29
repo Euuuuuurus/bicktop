@@ -233,6 +233,7 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
         app.settings.panel_radius_dip,
     );
     // Start the entrance clock ONLY after ShowWindow/SetForegroundWindow/shadow finish.
+    frame_stats::reset_clock();
     app.begin_animation(AnimationKind::StartOpen, 260);
     update_diagnostic_title(hwnd, app);
     sync_animation_timers(hwnd, app);
@@ -446,72 +447,7 @@ pub(super) fn paint_window(hwnd: HWND, app: &mut App) {
     }
 }
 
-pub(super) fn render_animation_frame(hwnd: HWND, app: &mut App) {
-    let changed_async = app.poll_folder_results() > 0 || app.poll_icon_results() > 0;
-    if changed_async {
-        app.motion_surface_clean = false;
-    }
-    let width = app.width.max(1) as u32;
-    let height = app.height.max(1) as u32;
-    if app.motion_surface_clean
-        && app.is_pure_window_motion()
-        && !render::frame_trace_enabled()
-        && let Some(presenter) = app.window_presenter.as_ref()
-        && presenter.supports_live_backdrop()
-        && presenter.matches_dimensions(width, height)
-    {
-        let _ = presenter.set_motion(render::current_window_motion(app));
-        sync_animation_timers(hwnd, app);
-        update_diagnostic_title(hwnd, app);
-        return;
-    }
-    render_current_frame(hwnd, app);
-}
-
-pub(super) fn render_current_frame(hwnd: HWND, app: &mut App) {
-    let _ = app.poll_folder_results();
-    let _ = app.poll_icon_results();
-    sync_animation_timers(hwnd, app);
-    if app.bottom_mode {
-        if let Some(frame) = render::Frame::render_live(app, false) {
-            if app.desktop.present_frame(&frame).is_err() {
-                crate::logging::event("desktop-frame.present.failed", &[]);
-            }
-            frame.recycle();
-        } else {
-            crate::logging::event("frame.render.failed", &[]);
-        }
-        app.motion_surface_clean = false;
-    } else {
-        let width = app.width.max(1) as u32;
-        let height = app.height.max(1) as u32;
-        let gpu_window_motion = match ensure_window_presenter(hwnd, app, width, height) {
-            Ok(()) => {
-                app.uses_system_material()
-                    && !render::frame_trace_enabled()
-                    && app
-                        .window_presenter
-                        .as_ref()
-                        .is_some_and(Presenter::supports_live_backdrop)
-            }
-            Err(_) => false,
-        };
-        if let Some(frame) = render::Frame::render_live(app, gpu_window_motion) {
-            let ok = present_window_frame(hwnd, app, &frame).is_ok();
-            if !ok {
-                crate::logging::event("window-frame.present.failed", &[]);
-            }
-            app.motion_surface_clean = ok && gpu_window_motion;
-            frame.recycle();
-        } else {
-            app.motion_surface_clean = false;
-            crate::logging::event("frame.render.failed", &[]);
-        }
-    }
-    update_diagnostic_title(hwnd, app);
-}
-
-fn ensure_window_presenter(
+pub(super) fn ensure_window_presenter(
     hwnd: HWND,
     app: &mut App,
     width: u32,
@@ -601,7 +537,7 @@ pub(super) fn present_window_frame(
     }
 }
 
-fn system_material_parameters(app: &App) -> Option<(f32, f32, f32)> {
+pub(super) fn system_material_parameters(app: &App) -> Option<(f32, f32, f32)> {
     let scale = app.scale.max(0.75);
     app.uses_system_material()
         .then(|| match app.settings.background_effect {
@@ -619,52 +555,6 @@ fn system_material_parameters(app: &App) -> Option<(f32, f32, f32)> {
                 (app.settings.blur_sigma.max(0.0) * scale, 0.0, radius)
             }
         })
-}
-
-pub(super) fn sync_animation_timers(hwnd: HWND, app: &mut App) {
-    let now = Instant::now();
-    if app.needs_continuous_frames() {
-        if SPARSE_TIMER_DEADLINE.get().is_some() {
-            // SAFETY: The sparse timer belongs to this live window.
-            let _ = unsafe { KillTimer(Some(hwnd), TIMER_SPARSE) };
-            SPARSE_TIMER_DEADLINE.set(None);
-        }
-        if !app.timer_animation_running {
-            // SAFETY: hwnd is live for the duration of the message loop.
-            let timer = unsafe { SetTimer(Some(hwnd), TIMER_ANIMATION, ANIMATION_FRAME_MS, None) };
-            app.timer_animation_running = timer != 0;
-            set_high_res_timer(app.timer_animation_running);
-        }
-        return;
-    }
-
-    let _ = app.catch_up_wall_clock(now);
-    if app.timer_animation_running {
-        // SAFETY: The animation timer belongs to this live window.
-        let _ = unsafe { KillTimer(Some(hwnd), TIMER_ANIMATION) };
-        app.timer_animation_running = false;
-        set_high_res_timer(false);
-    }
-    if !app.animation_active() {
-        app.animation_kind = AnimationKind::None;
-    }
-
-    let Some(delay_ms) = app.next_sparse_wake_ms() else {
-        if SPARSE_TIMER_DEADLINE.get().is_some() {
-            // SAFETY: The sparse timer belongs to this live window.
-            let _ = unsafe { KillTimer(Some(hwnd), TIMER_SPARSE) };
-            SPARSE_TIMER_DEADLINE.set(None);
-        }
-        return;
-    };
-    let interval_ms = clamp_timer_interval_ms(delay_ms);
-    let candidate = now + Duration::from_millis(u64::from(interval_ms));
-    let current = SPARSE_TIMER_DEADLINE.get();
-    if should_reschedule_sparse(current, candidate) {
-        // SAFETY: hwnd is live and this timer id is owned by the window.
-        let timer = unsafe { SetTimer(Some(hwnd), TIMER_SPARSE, interval_ms, None) };
-        SPARSE_TIMER_DEADLINE.set((timer != 0).then_some(candidate));
-    }
 }
 
 pub(super) fn schedule_settings_persist(hwnd: HWND) {

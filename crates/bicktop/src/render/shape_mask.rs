@@ -1,13 +1,11 @@
 use super::*;
 
-/// Applies one window-level rounded mask after the complete UI has rendered.
-/// Doing this on the final premultiplied frame prevents the rail or an
-/// animation layer from painting back into a transparent anti-aliased corner.
-/// Only pixels inside the four `radius × radius` corner squares can ever have
-/// coverage below 1.0, so interior pixels are skipped completely.
-pub(super) fn apply_window_shape_mask(pixels: &mut [u8], model: &RenderModel<'_>) {
+/// Computes the window rounded-corner radius in device pixels for Start mode.
+/// Shared by the CPU WIC mask and the GPU Direct2D geometric mask layer.
+#[must_use]
+pub(crate) fn window_corner_radius_px(model: &RenderModel<'_>) -> f32 {
     if model.settings.run_mode != bicktop_core::RunMode::Start {
-        return;
+        return 0.0;
     }
     let radius_dip = match model.settings.background_effect {
         BackgroundEffect::Liquid => bicktop_core::DEFAULT_LIQUID_GLASS_RADIUS_DIP,
@@ -16,7 +14,20 @@ pub(super) fn apply_window_shape_mask(pixels: &mut [u8], model: &RenderModel<'_>
         }
         BackgroundEffect::Custom | BackgroundEffect::Acrylic => model.settings.panel_radius_dip,
     };
-    apply_rounded_corner_mask(pixels, model.width, model.height, radius_dip * model.scale);
+    radius_dip.max(0.0) * model.scale
+}
+
+/// Applies one window-level rounded mask after the complete UI has rendered.
+/// Doing this on the final premultiplied frame prevents the rail or an
+/// animation layer from painting back into a transparent anti-aliased corner.
+/// Only pixels inside the four `radius × radius` corner squares can ever have
+/// coverage below 1.0, so interior pixels are skipped completely.
+pub(super) fn apply_window_shape_mask(pixels: &mut [u8], model: &RenderModel<'_>) {
+    let radius_px = window_corner_radius_px(model);
+    if radius_px <= 0.0 {
+        return;
+    }
+    apply_rounded_corner_mask(pixels, model.width, model.height, radius_px);
 }
 
 fn apply_rounded_corner_mask(pixels: &mut [u8], width: u32, height: u32, radius_px: f32) {

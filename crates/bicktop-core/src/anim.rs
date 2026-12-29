@@ -889,24 +889,36 @@ pub fn tile_press_rebound_scale_from(start_scale: f32, elapsed_ms: u32, duration
     }
 }
 
-/// Exact exponential-decay integration for smooth wheel scrolling.
+/// Exact exponential-decay integration for smooth wheel scrolling using
+/// sub-millisecond floating-point delta time.
 #[must_use]
-pub fn smooth_scroll_step(current: f32, target: f32, delta_ms: u32, time_constant_ms: f32) -> f32 {
+pub fn smooth_scroll_step_f32(
+    current: f32,
+    target: f32,
+    delta_ms: f32,
+    time_constant_ms: f32,
+) -> f32 {
     let target = finite_or(target, 0.0);
     let current = finite_or(current, target);
-    if delta_ms == 0 {
+    if !delta_ms.is_finite() || delta_ms <= 0.0 {
         return current;
     }
     if !time_constant_ms.is_finite() || time_constant_ms <= 0.0 {
         return target;
     }
     let remaining = (current - target)
-        * (-(delta_ms as f32) / time_constant_ms.max(SMOOTH_SCROLL_TIME_CONSTANT_MS * 0.05)).exp();
+        * (-delta_ms / time_constant_ms.max(SMOOTH_SCROLL_TIME_CONSTANT_MS * 0.05)).exp();
     if remaining.abs() <= 0.01 {
         target
     } else {
         target + remaining
     }
+}
+
+/// Exact exponential-decay integration for smooth wheel scrolling.
+#[must_use]
+pub fn smooth_scroll_step(current: f32, target: f32, delta_ms: u32, time_constant_ms: f32) -> f32 {
+    smooth_scroll_step_f32(current, target, delta_ms as f32, time_constant_ms)
 }
 
 /// Returns whether exponential smooth scrolling still needs animation frames.

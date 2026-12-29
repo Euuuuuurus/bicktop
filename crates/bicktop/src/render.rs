@@ -37,7 +37,8 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
     ID2D1Bitmap, ID2D1Factory, ID2D1Geometry, ID2D1Layer, ID2D1LinearGradientBrush,
-    ID2D1RadialGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    ID2D1RadialGradientBrush, ID2D1RenderTarget, ID2D1RoundedRectangleGeometry,
+    ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -251,9 +252,11 @@ struct IconDraw<'a> {
     display_dip: f32,
 }
 
-struct RenderModel<'a> {
-    width: u32,
-    height: u32,
+pub(crate) use cache::RenderResources;
+pub(crate) use model::{build_live_model, draw_model_to_target};
+pub(crate) struct RenderModel<'a> {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     scale: f32,
     wallpaper: Option<Cow<'a, WallpaperBackground>>,
     system_material: bool,
@@ -365,6 +368,7 @@ struct RenderModel<'a> {
 struct Painter<'a> {
     target: &'a ID2D1RenderTarget,
     text: &'a TextRenderer,
+    resources: &'a cache::RenderResources,
     factory: &'a ID2D1Factory,
     solid: &'a ID2D1SolidColorBrush,
     left_bg: &'a ID2D1LinearGradientBrush,

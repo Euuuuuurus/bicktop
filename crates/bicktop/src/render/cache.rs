@@ -1,23 +1,27 @@
 use super::*;
 
 pub(super) const MAX_RECYCLED_FRAME_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CACHED_ICON_BITMAPS: usize = 512;
 
 thread_local! {
     pub(super) static RENDER_CACHE: RefCell<Option<RenderCache>> = const { RefCell::new(None) };
 }
 
-pub(super) struct RenderResources {
+pub(crate) struct RenderResources {
     pub(super) factory: ID2D1Factory,
     pub(super) solid: ID2D1SolidColorBrush,
     pub(super) left_bg: ID2D1LinearGradientBrush,
     pub(super) hover_spotlight: ID2D1RadialGradientBrush,
     pub(super) hover_layer: ID2D1Layer,
     pub(super) start_layer: ID2D1Layer,
+    pub(super) window_mask_layer: ID2D1Layer,
+    pub(super) window_mask_geom: RefCell<Option<(u32, u32, u32, ID2D1RoundedRectangleGeometry)>>,
+    pub(super) icon_bitmaps: RefCell<HashMap<u64, ID2D1Bitmap>>,
     pub(super) wallpaper_bitmap: Option<(u64, ID2D1Bitmap)>,
 }
 
 impl RenderResources {
-    fn new(target: &ID2D1RenderTarget, height: u32) -> Result<Self, String> {
+    pub(crate) fn new(target: &ID2D1RenderTarget, height: u32) -> Result<Self, String> {
         let initial = color(0, 0, 0);
         // SAFETY: `target` is live and `initial` is a valid color value.
         let solid = unsafe { target.CreateSolidColorBrush(&initial, None) }
@@ -61,6 +65,8 @@ impl RenderResources {
             .map_err(|error| format!("创建磁贴裁剪图层失败：{error}"))?;
         let start_layer = unsafe { target.CreateLayer(None) }
             .map_err(|error| format!("创建开始模式动画图层失败：{error}"))?;
+        let window_mask_layer = unsafe { target.CreateLayer(None) }
+            .map_err(|error| format!("创建窗口圆角遮罩图层失败：{error}"))?;
         Ok(Self {
             factory,
             solid,
@@ -68,11 +74,88 @@ impl RenderResources {
             hover_spotlight,
             hover_layer,
             start_layer,
+            window_mask_layer,
+            window_mask_geom: RefCell::new(None),
+            icon_bitmaps: RefCell::new(HashMap::new()),
             wallpaper_bitmap: None,
         })
     }
 
-    pub(super) fn sync_wallpaper(
+    pub(crate) fn resize_height(
+        &mut self,
+        target: &ID2D1RenderTarget,
+        height: u32,
+    ) -> Result<(), String> {
+        self.left_bg = gradient_brush(target, BG_LEFT_TOP, BG_LEFT_BOTTOM, height as f32)?;
+        *self.window_mask_geom.borrow_mut() = None;
+        Ok(())
+    }
+
+    pub(super) fn get_or_create_icon_bitmap(
+        &self,
+        target: &ID2D1RenderTarget,
+        image: &IconPixels,
+    ) -> Result<ID2D1Bitmap, String> {
+        let cache_id = image.cache_id;
+        if cache_id != 0
+            && let Some(cached) = self.icon_bitmaps.borrow().get(&cache_id)
+        {
+            return Ok(cached.clone());
+        }
+        let properties = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = D2D_SIZE_U {
+            width: image.width,
+            height: image.height,
+        };
+        let pitch = image.width.saturating_mul(4);
+        // SAFETY: `image` contains `width * height * 4` premultiplied BGRA bytes.
+        let bitmap = unsafe {
+            target.CreateBitmap(size, Some(image.pixels.as_ptr().cast()), pitch, &properties)
+        }
+        .map_err(|error| format!("创建 Direct2D 图标位图失败：{error}"))?;
+        if cache_id != 0 {
+            let mut map = self.icon_bitmaps.borrow_mut();
+            if map.len() >= MAX_CACHED_ICON_BITMAPS {
+                map.clear();
+            }
+            map.insert(cache_id, bitmap.clone());
+        }
+        Ok(bitmap)
+    }
+
+    pub(super) fn window_mask_geometry(
+        &self,
+        width: u32,
+        height: u32,
+        radius_px: f32,
+    ) -> Result<ID2D1RoundedRectangleGeometry, String> {
+        let radius = radius_px.clamp(0.0, width.min(height) as f32 * 0.5);
+        let key = (width, height, radius.to_bits());
+        if let Some((w, h, r, geom)) = self.window_mask_geom.borrow().as_ref()
+            && (*w, *h, *r) == key
+        {
+            return Ok(geom.clone());
+        }
+        let rounded = D2D1_ROUNDED_RECT {
+            rect: rect(0.0, 0.0, width as f32, height as f32),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: Factory is live and `rounded` has finite bounds.
+        let geom = unsafe { self.factory.CreateRoundedRectangleGeometry(&rounded) }
+            .map_err(|error| format!("创建窗口圆角几何体失败：{error}"))?;
+        *self.window_mask_geom.borrow_mut() = Some((key.0, key.1, key.2, geom.clone()));
+        Ok(geom)
+    }
+
+    pub(crate) fn sync_wallpaper(
         &mut self,
         target: &ID2D1RenderTarget,
         model: &RenderModel<'_>,

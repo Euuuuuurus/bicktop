@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use std::fs;
 use std::mem::size_of;
 use std::ptr;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -92,6 +92,7 @@ impl IconRequestSpec {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IconPixels {
+    pub cache_id: u64,
     pub width: u32,
     pub height: u32,
     /// Top-down premultiplied BGRA pixels.
@@ -99,6 +100,8 @@ pub struct IconPixels {
     /// Readable tile background color derived from opaque icon pixels.
     pub accent: [u8; 3],
 }
+
+static NEXT_ICON_CACHE_ID: AtomicU64 = AtomicU64::new(1);
 
 impl IconPixels {
     #[must_use]
@@ -623,6 +626,7 @@ fn finalize_icon_pixels(
         }
     }
     Some(IconPixels {
+        cache_id: NEXT_ICON_CACHE_ID.fetch_add(1, Ordering::Relaxed),
         width,
         height,
         pixels,

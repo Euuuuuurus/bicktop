@@ -739,12 +739,15 @@ unsafe extern "system" fn window_proc(
 
 mod app_messages;
 mod aux_dialogs;
+mod frame_stats;
 mod ime;
 mod input;
 use input::*;
 
 mod pacing;
 use pacing::*;
+mod render_loop;
+use render_loop::*;
 mod runtime;
 use runtime::*;
 mod shadow;

@@ -1,6 +1,7 @@
+use std::cell::RefCell;
 use std::ptr;
 
-use windows::Win32::Foundation::{HMODULE, HWND};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0,
     D3D_FEATURE_LEVEL_11_1,
@@ -20,15 +21,19 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use windows::Win32::Graphics::Dxgi::{
     DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
     DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
     DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice,
-    IDXGIFactory2, IDXGIOutput, IDXGISwapChain1,
+    IDXGIFactory2, IDXGIOutput, IDXGISwapChain1, IDXGISwapChain2,
 };
 use windows::core::{Error, HRESULT, Interface, Result};
 
 use crate::render::Frame;
 
+mod d2d_gpu;
 mod liquid_lens;
 mod windows_composition;
+
+const DXGI_STATUS_OCCLUDED: HRESULT = HRESULT(0x087A_0001_u32 as i32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Strategy {
@@ -80,14 +85,65 @@ pub enum PresentError {
 pub struct Presenter {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
-    staging: ID3D11Texture2D,
+    staging: RefCell<Option<ID3D11Texture2D>>,
+    gpu_d2d: Option<d2d_gpu::GpuDirect2D>,
     surface: Surface,
     width: u32,
     height: u32,
     strategy: Strategy,
+    waitable: bool,
+    frame_latency_handle: Option<HANDLE>,
+}
+
+impl Drop for Presenter {
+    fn drop(&mut self) {
+        if let Some(handle) = self.frame_latency_handle.take()
+            && !handle.is_invalid()
+        {
+            // SAFETY: Handle came from IDXGISwapChain2::GetFrameLatencyWaitableObject.
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
 }
 
 impl Presenter {
+    fn assemble(
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        surface: Surface,
+        width: u32,
+        height: u32,
+        strategy: Strategy,
+        waitable: bool,
+    ) -> Self {
+        let frame_latency_handle = if waitable {
+            let swap_chain = match &surface {
+                Surface::WindowsComposition { surface } => &surface.swap_chain,
+                Surface::DirectComposition { swap_chain, .. } | Surface::Window { swap_chain } => {
+                    swap_chain
+                }
+            };
+            configure_waitable_swap_chain(swap_chain)
+        } else {
+            None
+        };
+        let gpu_d2d = d2d_gpu::GpuDirect2D::new(&device, height).ok();
+        Self {
+            device,
+            context,
+            staging: RefCell::new(None),
+            gpu_d2d,
+            surface,
+            width,
+            height,
+            strategy,
+            waitable: frame_latency_handle.is_some(),
+            frame_latency_handle,
+        }
+    }
+
     /// Creates the premultiplied DirectComposition surface required by the
     /// transparent start window. Unlike `create`, this path never substitutes
     /// an opaque HWND swap chain.
@@ -101,33 +157,33 @@ impl Presenter {
         let height = height.max(1);
         let (device, context) =
             create_device().map_err(|error| format!("D3D11 初始化失败：{error}"))?;
-        let staging = create_staging_texture(&device, width, height)
-            .map_err(|error| format!("创建上传纹理失败：{error}"))?;
         if let Some((sigma, refraction, corner_radius_px)) = material {
-            match create_composition_swap_chain(&device, width, height).and_then(|swap_chain| {
-                windows_composition::WindowsCompositionSurface::new(
-                    hwnd,
-                    &device,
-                    &context,
-                    swap_chain,
-                    width,
-                    height,
-                    sigma,
-                    refraction,
-                    corner_radius_px,
-                )
-            }) {
-                Ok(surface) => {
-                    let presenter = Self {
-                        device,
-                        context,
-                        staging,
-                        surface: Surface::WindowsComposition { surface },
+            match create_composition_swap_chain(&device, width, height).and_then(
+                |(swap_chain, waitable)| {
+                    windows_composition::WindowsCompositionSurface::new(
+                        hwnd,
+                        &device,
+                        &context,
+                        swap_chain,
                         width,
                         height,
-                        strategy: Strategy::WindowsComposition,
-                    };
-                    return Ok(presenter);
+                        sigma,
+                        refraction,
+                        corner_radius_px,
+                    )
+                    .map(|surface| (surface, waitable))
+                },
+            ) {
+                Ok((surface, waitable)) => {
+                    return Ok(Self::assemble(
+                        device,
+                        context,
+                        Surface::WindowsComposition { surface },
+                        width,
+                        height,
+                        Strategy::WindowsComposition,
+                        waitable,
+                    ));
                 }
                 Err(error) => {
                     eprintln!("Windows Composition backdrop unavailable: {error}");
@@ -135,14 +191,13 @@ impl Presenter {
                 }
             }
         }
-        let (dcomp_device, target, visual, swap_chain) =
+        let (dcomp_device, target, visual, swap_chain, waitable) =
             create_composition_surface(&device, hwnd, width, height)
                 .map_err(|error| format!("创建透明 DirectComposition 表面失败：{error}"))?;
-        let presenter = Self {
+        let presenter = Self::assemble(
             device,
             context,
-            staging,
-            surface: Surface::DirectComposition {
+            Surface::DirectComposition {
                 _device: dcomp_device,
                 _target: target,
                 _visual: visual,
@@ -150,8 +205,9 @@ impl Presenter {
             },
             width,
             height,
-            strategy: Strategy::DirectComposition,
-        };
+            Strategy::DirectComposition,
+            waitable,
+        );
         if !presenter.present_frame_placeholder() {
             return Err("DirectComposition 首帧提交失败".to_owned());
         }
@@ -163,16 +219,13 @@ impl Presenter {
         let height = height.max(1);
         let (device, context) =
             create_device().map_err(|error| format!("D3D11 初始化失败：{error}"))?;
-        let staging = create_staging_texture(&device, width, height)
-            .map_err(|error| format!("创建上传纹理失败：{error}"))?;
 
         let composition_error = match create_composition_surface(&device, hwnd, width, height) {
-            Ok((dcomp_device, target, visual, swap_chain)) => {
-                let presenter = Self {
+            Ok((dcomp_device, target, visual, swap_chain, waitable)) => {
+                let presenter = Self::assemble(
                     device,
                     context,
-                    staging,
-                    surface: Surface::DirectComposition {
+                    Surface::DirectComposition {
                         _device: dcomp_device,
                         _target: target,
                         _visual: visual,
@@ -180,8 +233,9 @@ impl Presenter {
                     },
                     width,
                     height,
-                    strategy: Strategy::DirectComposition,
-                };
+                    Strategy::DirectComposition,
+                    waitable,
+                );
                 // Prime the swap chain. If the first present fails, fall back
                 // to a fresh device and the simpler HWND-bound swap chain.
                 if presenter.present_frame_placeholder() {
@@ -194,29 +248,38 @@ impl Presenter {
 
         let (device, context) =
             create_device().map_err(|error| format!("D3D11 初始化失败：{error}"))?;
-        let staging = create_staging_texture(&device, width, height)
-            .map_err(|error| format!("创建上传纹理失败：{error}"))?;
-        let swap_chain = create_window_surface(&device, hwnd, width, height).map_err(|error| {
-            format!(
-                "DirectComposition：{}；DXGI HWND 回退：{error}",
-                composition_error
-            )
-        })?;
+        let (swap_chain, waitable) =
+            create_window_surface(&device, hwnd, width, height).map_err(|error| {
+                format!(
+                    "DirectComposition：{}；DXGI HWND 回退：{error}",
+                    composition_error
+                )
+            })?;
 
-        Ok(Self {
+        Ok(Self::assemble(
             device,
             context,
-            staging,
-            surface: Surface::Window { swap_chain },
+            Surface::Window { swap_chain },
             width,
             height,
-            strategy: Strategy::WindowSwapChain,
-        })
+            Strategy::WindowSwapChain,
+            waitable,
+        ))
     }
 
     #[must_use]
     pub fn strategy(&self) -> Strategy {
         self.strategy
+    }
+
+    #[must_use]
+    pub fn frame_latency_waitable_object(&self) -> Option<HANDLE> {
+        self.frame_latency_handle
+    }
+
+    #[must_use]
+    pub fn supports_gpu_direct_render(&self) -> bool {
+        self.gpu_d2d.is_some()
     }
 
     #[must_use]
@@ -236,21 +299,22 @@ impl Presenter {
                 swap_chain
             }
         };
-        // SAFETY: No back buffer reference is held outside `present`.
-        unsafe {
-            swap_chain.ResizeBuffers(
-                0,
-                width,
-                height,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
-                windows::Win32::Graphics::Dxgi::DXGI_SWAP_CHAIN_FLAG(0),
-            )
-        }
-        .map_err(|error| format!("调整交换链尺寸失败：{error}"))?;
-        self.staging = create_staging_texture(&self.device, width, height)
-            .map_err(|error| format!("重建上传纹理失败：{error}"))?;
+        let flags = if self.waitable {
+            DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+        } else {
+            DXGI_SWAP_CHAIN_FLAG(0)
+        };
+        // SAFETY: No back buffer reference is held outside `present` / `present_live_gpu`.
+        unsafe { swap_chain.ResizeBuffers(0, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, flags) }
+            .map_err(|error| format!("调整交换链尺寸失败：{error}"))?;
+        *self.staging.borrow_mut() = None;
         self.width = width;
         self.height = height;
+        if let Some(gpu) = self.gpu_d2d.as_mut()
+            && gpu.resize(height).is_err()
+        {
+            self.gpu_d2d = None;
+        }
         if let Surface::WindowsComposition { surface } = &mut self.surface {
             surface.resize(width, height);
         }
@@ -282,7 +346,61 @@ impl Presenter {
         }
     }
 
+    /// Renders directly on GPU into the DXGI swap-chain back buffer and
+    /// presents with optional hardware VSync (`Present(1, 0)`).
+    pub fn present_live_gpu(
+        &mut self,
+        model: &crate::render::RenderModel<'_>,
+        vsync: bool,
+    ) -> std::result::Result<(), PresentError> {
+        if model.width != self.width || model.height != self.height {
+            return Err(PresentError::Other(
+                "绘制帧尺寸与呈现器尺寸不匹配".to_owned(),
+            ));
+        }
+        let Some(gpu) = self.gpu_d2d.as_mut() else {
+            return Err(PresentError::Other("GPU Direct2D 不可用".to_owned()));
+        };
+        let swap_chain = match &self.surface {
+            Surface::WindowsComposition { surface } => &surface.swap_chain,
+            Surface::DirectComposition { swap_chain, .. } | Surface::Window { swap_chain } => {
+                swap_chain
+            }
+        };
+        let motion = match gpu.render_to_swap_chain(swap_chain, model) {
+            Ok(motion) => motion,
+            Err(d2d_gpu::GpuDrawError::Dxgi(error)) => {
+                let classified = self.classify_error(error);
+                if matches!(classified, PresentError::Other(_)) {
+                    self.gpu_d2d = None;
+                }
+                return Err(classified);
+            }
+            Err(d2d_gpu::GpuDrawError::Render(msg)) => {
+                self.gpu_d2d = None;
+                return Err(PresentError::Other(msg));
+            }
+        };
+        if let Surface::WindowsComposition { surface } = &self.surface {
+            surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
+        }
+        let hr = unsafe { swap_chain.Present(u32::from(vsync), DXGI_PRESENT(0)) };
+        if hr.is_ok() || hr == DXGI_STATUS_OCCLUDED {
+            Ok(())
+        } else {
+            Err(self.classify_error(Error::from(hr)))
+        }
+    }
+
     pub fn present(&self, frame: &Frame) -> std::result::Result<(), PresentError> {
+        self.present_with_sync(frame, false)
+    }
+
+    pub fn present_with_sync(
+        &self,
+        frame: &Frame,
+        vsync: bool,
+    ) -> std::result::Result<(), PresentError> {
         if frame.width() != self.width || frame.height() != self.height {
             return Err(PresentError::Other(
                 "绘制帧尺寸与呈现器尺寸不匹配".to_owned(),
@@ -294,18 +412,23 @@ impl Presenter {
             surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
         }
 
-        // SAFETY: `self.staging` is a dynamic texture and remains alive through
+        let staging = {
+            let mut slot = self.staging.borrow_mut();
+            if slot.is_none() {
+                let tex = create_staging_texture(&self.device, self.width, self.height)
+                    .map_err(|error| self.classify_error(error))?;
+                *slot = Some(tex);
+            }
+            slot.as_ref().expect("staging texture initialized").clone()
+        };
+
+        // SAFETY: `staging` is a dynamic texture and remains alive through
         // the unmap call. Frame pixels contain width * height * 4 bytes.
         let mut mapped = windows::Win32::Graphics::Direct3D11::D3D11_MAPPED_SUBRESOURCE::default();
         // SAFETY: The dynamic staging texture is live and mapped exactly once here.
         unsafe {
-            self.context.Map(
-                &self.staging,
-                0,
-                D3D11_MAP_WRITE_DISCARD,
-                0,
-                Some(&mut mapped),
-            )
+            self.context
+                .Map(&staging, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
         }
         .map_err(|error| self.classify_error(error))?;
 
@@ -327,7 +450,7 @@ impl Presenter {
         }
         // SAFETY: The staging texture is mapped exactly once above.
         unsafe {
-            self.context.Unmap(&self.staging, 0);
+            self.context.Unmap(&staging, 0);
         }
 
         let swap_chain = match &self.surface {
@@ -343,12 +466,15 @@ impl Presenter {
             unsafe { swap_chain.GetBuffer(0) }.map_err(|error| self.classify_error(error))?;
         // SAFETY: Both resources belong to the same device and are live.
         unsafe {
-            self.context.CopyResource(&back_buffer, &self.staging);
+            self.context.CopyResource(&back_buffer, &staging);
         }
         // SAFETY: Presentation is requested on the UI thread that owns `hwnd`.
-        unsafe { swap_chain.Present(0, DXGI_PRESENT(0)) }
-            .ok()
-            .map_err(|error| self.classify_error(error))
+        let hr = unsafe { swap_chain.Present(u32::from(vsync), DXGI_PRESENT(0)) };
+        if hr.is_ok() || hr == DXGI_STATUS_OCCLUDED {
+            Ok(())
+        } else {
+            Err(self.classify_error(Error::from(hr)))
+        }
     }
 
     fn present_frame_placeholder(&self) -> bool {
@@ -466,10 +592,25 @@ fn create_staging_texture(
     texture.ok_or_else(|| Error::from(windows::Win32::Foundation::E_FAIL))
 }
 
+fn configure_waitable_swap_chain(swap_chain: &IDXGISwapChain1) -> Option<HANDLE> {
+    let sc2: IDXGISwapChain2 = swap_chain.cast().ok()?;
+    // Max latency 1 keeps input-to-photon lag minimal on 60–300 Hz displays.
+    if unsafe { sc2.SetMaximumFrameLatency(1) }.is_err() {
+        return None;
+    }
+    let handle = unsafe { sc2.GetFrameLatencyWaitableObject() };
+    if handle.is_invalid() {
+        None
+    } else {
+        Some(handle)
+    }
+}
+
 fn swap_chain_description(
     width: u32,
     height: u32,
     alpha_mode: windows::Win32::Graphics::Dxgi::Common::DXGI_ALPHA_MODE,
+    waitable: bool,
 ) -> DXGI_SWAP_CHAIN_DESC1 {
     DXGI_SWAP_CHAIN_DESC1 {
         Width: width,
@@ -485,7 +626,11 @@ fn swap_chain_description(
         Scaling: DXGI_SCALING_STRETCH,
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
         AlphaMode: alpha_mode,
-        Flags: 0,
+        Flags: if waitable {
+            DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32
+        } else {
+            0
+        },
     }
 }
 
@@ -499,9 +644,10 @@ fn create_composition_surface(
     IDCompositionTarget,
     IDCompositionVisual,
     IDXGISwapChain1,
+    bool,
 )> {
     let dxgi_device: IDXGIDevice = device.cast()?;
-    let swap_chain = create_composition_swap_chain(device, width, height)?;
+    let (swap_chain, waitable) = create_composition_swap_chain(device, width, height)?;
     // SAFETY: The DXGI device is live and DCompositionCreateDevice
     // returns the requested composition-device interface.
     let composition_device: IDCompositionDevice =
@@ -517,23 +663,31 @@ fn create_composition_surface(
     unsafe { target.SetRoot(&visual) }?;
     // SAFETY: Commit publishes the visual tree atomically for this target.
     unsafe { composition_device.Commit() }?;
-    Ok((composition_device, target, visual, swap_chain))
+    Ok((composition_device, target, visual, swap_chain, waitable))
 }
 
 pub(super) fn create_composition_swap_chain(
     device: &ID3D11Device,
     width: u32,
     height: u32,
-) -> Result<IDXGISwapChain1> {
+) -> Result<(IDXGISwapChain1, bool)> {
     let dxgi_device: IDXGIDevice = device.cast()?;
     // SAFETY: The DXGI device is a live interface owned by this presenter.
     let adapter = unsafe { dxgi_device.GetAdapter() }?;
     // SAFETY: The adapter is live and exposes its DXGI factory parent.
     let factory: IDXGIFactory2 = unsafe { adapter.GetParent() }?;
-    let description = swap_chain_description(width, height, DXGI_ALPHA_MODE_PREMULTIPLIED);
-    // SAFETY: The device, descriptor, and optional output argument follow the
-    // DXGI composition swap-chain requirements.
-    unsafe { factory.CreateSwapChainForComposition(device, &description, None::<&IDXGIOutput>) }
+    let waitable_desc = swap_chain_description(width, height, DXGI_ALPHA_MODE_PREMULTIPLIED, true);
+    // Prefer waitable swap chain for hardware VSync; gracefully fall back on older adapters.
+    if let Ok(sc) = unsafe {
+        factory.CreateSwapChainForComposition(device, &waitable_desc, None::<&IDXGIOutput>)
+    } {
+        return Ok((sc, true));
+    }
+    let fallback_desc = swap_chain_description(width, height, DXGI_ALPHA_MODE_PREMULTIPLIED, false);
+    let sc = unsafe {
+        factory.CreateSwapChainForComposition(device, &fallback_desc, None::<&IDXGIOutput>)
+    }?;
+    Ok((sc, false))
 }
 
 fn create_window_surface(
@@ -541,19 +695,34 @@ fn create_window_surface(
     hwnd: HWND,
     width: u32,
     height: u32,
-) -> Result<IDXGISwapChain1> {
+) -> Result<(IDXGISwapChain1, bool)> {
     let dxgi_device: IDXGIDevice = device.cast()?;
     // SAFETY: The DXGI device is a live interface owned by this presenter.
     let adapter = unsafe { dxgi_device.GetAdapter() }?;
     // SAFETY: The adapter is live and exposes its DXGI factory parent.
     let factory: IDXGIFactory2 = unsafe { adapter.GetParent() }?;
-    let description = swap_chain_description(width, height, DXGI_ALPHA_MODE_IGNORE);
-    // SAFETY: `hwnd` is owned by the UI thread and the descriptor is valid.
-    let swap_chain = unsafe {
-        factory.CreateSwapChainForHwnd(device, hwnd, &description, None, None::<&IDXGIOutput>)
-    }?;
+    let waitable_desc = swap_chain_description(width, height, DXGI_ALPHA_MODE_IGNORE, true);
+    let (swap_chain, waitable) = match unsafe {
+        factory.CreateSwapChainForHwnd(device, hwnd, &waitable_desc, None, None::<&IDXGIOutput>)
+    } {
+        Ok(sc) => (sc, true),
+        Err(_) => {
+            let fallback_desc =
+                swap_chain_description(width, height, DXGI_ALPHA_MODE_IGNORE, false);
+            let sc = unsafe {
+                factory.CreateSwapChainForHwnd(
+                    device,
+                    hwnd,
+                    &fallback_desc,
+                    None,
+                    None::<&IDXGIOutput>,
+                )
+            }?;
+            (sc, false)
+        }
+    };
     // SAFETY: The HWND belongs to this process. Suppressing DXGI's Alt+Enter
     // shortcut keeps windowed/desktop mode transitions under Bicktop's control.
     let _ = unsafe { factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) };
-    Ok(swap_chain)
+    Ok((swap_chain, waitable))
 }

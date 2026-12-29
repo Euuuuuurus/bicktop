@@ -251,20 +251,26 @@ impl App {
         requests
     }
 
-    pub(super) fn consume_raw_clock_ms(&mut self, now: Instant) -> u32 {
+    #[cfg(test)]
+    pub(super) fn advance_animation_timelines(&mut self, raw_delta_ms: u32) -> bool {
+        self.advance_animation_timelines_f64(f64::from(raw_delta_ms) / 1000.0, raw_delta_ms)
+    }
+
+    pub(super) fn consume_raw_clock_secs(&mut self, now: Instant) -> (f64, u32) {
         let Some(previous) = self.last_raw_clock_update else {
             self.last_raw_clock_update = Some(now);
-            return 0;
+            return (0.0, 0);
         };
-        let delta_ms = now
-            .saturating_duration_since(previous)
-            .as_millis()
-            .min(u128::from(u32::MAX)) as u32;
-        if delta_ms > 0 {
-            self.last_raw_clock_update =
-                Some(previous + std::time::Duration::from_millis(u64::from(delta_ms)));
-        }
-        delta_ms
+        let dt_secs = now.saturating_duration_since(previous).as_secs_f64();
+        self.last_raw_clock_update = Some(now);
+        let total_ms = (self.raw_clock_remainder_secs + dt_secs) * 1000.0;
+        let whole_ms = total_ms.floor().clamp(0.0, u32::MAX as f64) as u32;
+        self.raw_clock_remainder_secs = ((total_ms - f64::from(whole_ms)) / 1000.0).max(0.0);
+        (dt_secs, whole_ms)
+    }
+
+    pub(super) fn consume_raw_clock_ms(&mut self, now: Instant) -> u32 {
+        self.consume_raw_clock_secs(now).1
     }
 
     /// Drains finished icon jobs on the UI thread and reconciles the visible
