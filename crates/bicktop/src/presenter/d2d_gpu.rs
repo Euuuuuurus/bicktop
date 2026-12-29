@@ -12,7 +12,10 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory,
     ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1RenderTarget,
 };
-use windows::Win32::Graphics::Direct3D11::ID3D11Device;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface, IDXGISwapChain1};
 use windows::core::{Error, Interface};
@@ -78,8 +81,11 @@ impl GpuDirect2D {
     /// subsequent `ResizeBuffers` calls never fail with outstanding refs.
     pub(super) fn render_to_swap_chain(
         &mut self,
+        d3d_device: &ID3D11Device,
+        d3d_context: &ID3D11DeviceContext,
         swap_chain: &IDXGISwapChain1,
         model: &RenderModel<'_>,
+        clear_before_draw: bool,
     ) -> Result<BackdropMotion, GpuDrawError> {
         // SAFETY: Buffer 0 is owned by the live swap chain.
         let back_surface: IDXGISurface =
@@ -106,12 +112,14 @@ impl GpuDirect2D {
         let draw_result = unsafe {
             self.context.SetTarget(&target_bitmap);
             self.context.BeginDraw();
-            self.context.Clear(Some(&D2D1_COLOR_F {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.0,
-            }));
+            if clear_before_draw {
+                self.context.Clear(Some(&D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                }));
+            }
             let res = draw_model_to_target(&rt, &self.text, &mut self.resources, model, true);
             let end_res = self.context.EndDraw(None, None);
             self.context.SetTarget(None);
@@ -120,10 +128,75 @@ impl GpuDirect2D {
         drop(target_bitmap);
         drop(back_surface);
 
-        match draw_result {
-            (Ok(motion), Ok(())) => Ok(motion),
-            (Err(err), _) => Err(GpuDrawError::Render(err)),
-            (Ok(_), Err(err)) => Err(GpuDrawError::Dxgi(err)),
+        let motion = match draw_result {
+            (Ok(motion), Ok(())) => motion,
+            (Err(err), _) => return Err(GpuDrawError::Render(err)),
+            (Ok(_), Err(err)) => return Err(GpuDrawError::Dxgi(err)),
+        };
+        dump_frame_if_requested(d3d_device, d3d_context, swap_chain);
+        Ok(motion)
+    }
+}
+
+fn dump_frame_if_requested(
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    swap_chain: &IDXGISwapChain1,
+) {
+    let Some(path_os) = std::env::var_os("BICKTOP_DUMP_FRAME_PATH") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path_os);
+    if path.exists() {
+        return;
+    }
+    let Ok(back_buffer) = (unsafe { swap_chain.GetBuffer::<ID3D11Texture2D>(0) }) else {
+        return;
+    };
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    unsafe { back_buffer.GetDesc(&mut desc) };
+    let staging_desc = D3D11_TEXTURE2D_DESC {
+        Width: desc.Width,
+        Height: desc.Height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: desc.Format,
+        SampleDesc: desc.SampleDesc,
+        Usage: D3D11_USAGE_STAGING,
+        BindFlags: 0,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        MiscFlags: 0,
+    };
+    let mut staging: Option<ID3D11Texture2D> = None;
+    if unsafe { device.CreateTexture2D(&staging_desc, None, Some(&mut staging)) }.is_err() {
+        return;
+    }
+    let Some(staging) = staging else {
+        return;
+    };
+    unsafe { context.CopyResource(&staging, &back_buffer) };
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    if unsafe { context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }.is_err() {
+        return;
+    }
+    let row_bytes = desc.Width as usize * 4;
+    let mut pixels = vec![0_u8; row_bytes * desc.Height as usize];
+    let src = mapped.pData.cast::<u8>();
+    let pitch = mapped.RowPitch as usize;
+    for y in 0..desc.Height as usize {
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                src.add(y * pitch),
+                pixels.as_mut_ptr().add(y * row_bytes),
+                row_bytes,
+            );
+        }
+    }
+    unsafe { context.Unmap(&staging, 0) };
+    if let Ok(frame) = crate::render::Frame::from_bgra(desc.Width, desc.Height, pixels) {
+        let tmp = path.with_extension("tmp.png");
+        if crate::gfx::offscreen::write_png(&frame, &tmp).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
         }
     }
 }

@@ -63,11 +63,15 @@ pub(crate) const NAV_SECTION: D2D1_COLOR_F = rgb_color(NAV_SECTION_RGB);
 pub(crate) const MAX_RENDER_DIMENSION: u32 = 16_384;
 pub(crate) const HOVER_BRIGHTNESS: f32 = bicktop_core::tile_style::HOVER_INTERNAL_BRIGHTNESS;
 pub(crate) const HOVER_BORDER_ALPHA: f32 = 0.35;
+#[allow(dead_code)]
 pub(crate) const HOVER_SPOTLIGHT_RADIUS_DIP: f32 =
     bicktop_core::tile_style::HOVER_REVEAL_RADIUS_DIP;
+#[allow(dead_code)]
 pub(crate) const HOVER_SPOTLIGHT_ALPHA: f32 = bicktop_core::tile_style::HOVER_REVEAL_PEAK_ALPHA;
+#[allow(dead_code)]
 pub(crate) const HOVER_EDGE_HIGHLIGHT_ALPHA: f32 =
     bicktop_core::tile_style::HOVER_REVEAL_PEAK_ALPHA;
+#[allow(dead_code)]
 pub(crate) const HOVER_EDGE_HIGHLIGHT_WIDTH_DIP: f32 =
     bicktop_core::tile_style::HOVER_REVEAL_BORDER_DIP;
 pub(crate) const PRESS_SHADOW_STRENGTH: f32 = 0.18;

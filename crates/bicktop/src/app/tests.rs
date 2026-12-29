@@ -714,5 +714,40 @@ fn scroll_bounds_and_five_rail_items_stay_disjoint() {
     assert!(geometry.search_panel.right > geometry.power_panel.right);
 }
 
+#[test]
+fn pointer_move_tracks_same_tile_and_nearby_gap_for_fluent_reveal() {
+    let mut board = TileBoard::default();
+    board.tiles.push(Tile::new(
+        TileSourceKind::Application,
+        "C:\\test\\reveal.exe".to_owned(),
+        TileSize::Medium,
+        "desktop",
+    ));
+    let mut app = test_app_with_board(board);
+    app.width = 960;
+    app.height = 640;
+    app.scale = 1.0;
+    app.refresh_metrics();
+    app.settings.hover_reveal_intensity = 1.0;
+    let grid = app.geometry().grid;
+    let placement = app.active_grouped_layout().placements[0];
+    let tx = (grid.grid_left + (placement.rect.x + 12.0) * grid.scale).round() as i32;
+    let ty = (grid.grid_top + (placement.rect.y + 12.0) * grid.scale).round() as i32;
+    assert!(app.on_pointer_move(tx, ty), "entering tile must redraw");
+    assert!(
+        app.on_pointer_move(tx + 20, ty + 8),
+        "moving inside same hovered tile must redraw spotlight"
+    );
+    let gap_x = (grid.grid_left + (placement.rect.x + placement.rect.width + 20.0) * grid.scale)
+        .round() as i32;
+    assert!(app.on_pointer_move(gap_x, ty), "leaving tile must redraw");
+    assert!(
+        app.on_pointer_move(gap_x + 14, ty + 10),
+        "moving in gap near tile must redraw Fluent Reveal border"
+    );
+    assert!(app.clear_pointer_hover());
+    assert!(app.pointer_x < -1000 && app.pointer_y < -1000);
+}
+
 mod part2;
 mod selection_tests;

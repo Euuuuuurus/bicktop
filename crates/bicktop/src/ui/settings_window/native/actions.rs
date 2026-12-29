@@ -106,6 +106,27 @@ impl SettingsWindowState {
                     fraction,
                 );
             }
+            SettingsControlId::LiquidRadiusSlider => {
+                let (lo, hi) = bicktop_core::LIQUID_GLASS_RADIUS_LIMITS;
+                self.settings.liquid_glass_radius_dip =
+                    window::lerp_limits(lo, hi, fraction).round();
+            }
+            SettingsControlId::GlassDispersionSlider => {
+                let (lo, hi) = bicktop_core::GLASS_DISPERSION_LIMITS;
+                self.settings.glass_dispersion = window::lerp_limits(lo, hi, fraction);
+            }
+            SettingsControlId::GlassBevelSlider => {
+                let (lo, hi) = bicktop_core::GLASS_BEVEL_DIP_LIMITS;
+                self.settings.glass_bevel_dip = window::lerp_limits(lo, hi, fraction).round();
+            }
+            SettingsControlId::GlassBlurSlider => {
+                let (lo, hi) = bicktop_core::GLASS_BLUR_SIGMA_LIMITS;
+                self.settings.glass_blur_sigma = window::lerp_limits(lo, hi, fraction).round();
+            }
+            SettingsControlId::GlassGlareSlider => {
+                let (lo, hi) = bicktop_core::GLASS_GLARE_INTENSITY_LIMITS;
+                self.settings.glass_glare_intensity = window::lerp_limits(lo, hi, fraction);
+            }
             SettingsControlId::TileScaleSlider => {
                 self.settings.tile_scale =
                     window::lerp_limits(TILE_SCALE_LIMITS.0, TILE_SCALE_LIMITS.1, fraction);
@@ -198,6 +219,10 @@ impl SettingsWindowState {
             }
             SettingsControlId::AutoContrastSwitch => {
                 self.settings.auto_contrast = !self.settings.auto_contrast;
+                self.save_and_notify();
+            }
+            SettingsControlId::TileLiquidGlassSwitch => {
+                self.settings.tile_liquid_glass = !self.settings.tile_liquid_glass;
                 self.save_and_notify();
             }
             SettingsControlId::ShowTileLabelsSwitch => {

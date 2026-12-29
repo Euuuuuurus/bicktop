@@ -1,23 +1,26 @@
-//! Windows Composition backdrop effect graph definitions (`HostBackdropBrush`
-//! Gaussian blur + optional Liquid Glass displacement map).
+//! Windows Composition backdrop effect graph (`HostBackdropBrush` +
+//! `CLSID_D2D1GaussianBlur` only).
+//!
+//! Note: `Windows.UI.Composition` marks `CLSID_D2D1DisplacementMap` as
+//! `[NoComposition]` and rejects it with `E_INVALIDARG (0x80070057)`. Real-time
+//! Liquid Glass refraction/dispersion is rendered by `liquid_gpu.rs` via a
+//! D3D11 HLSL pixel shader sampling `IDXGIOutputDuplication`.
 
 use std::sync::Mutex;
 
 use windows::Foundation::PropertyValue;
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource};
 use windows::UI::Composition::{
-    CompositionBackdropBrush, CompositionBrush, CompositionEffectSourceParameter,
-    CompositionSurfaceBrush, Compositor,
+    CompositionBackdropBrush, CompositionBrush, CompositionEffectSourceParameter, Compositor,
 };
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_HARD;
 use windows::Win32::Graphics::Direct2D::{
-    CLSID_D2D1DisplacementMap, CLSID_D2D1GaussianBlur, D2D1_CHANNEL_SELECTOR_G,
-    D2D1_CHANNEL_SELECTOR_R, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED,
+    CLSID_D2D1GaussianBlur, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED,
 };
 use windows::Win32::System::WinRT::Graphics::Direct2D::{
-    GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT, IGraphicsEffectD2D1Interop,
-    IGraphicsEffectD2D1Interop_Impl,
+    GRAPHICS_EFFECT_PROPERTY_MAPPING, GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT,
+    IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl,
 };
 use windows::core::{GUID, HSTRING, IUnknown, Interface, Result, implement};
 
@@ -58,16 +61,12 @@ impl windows::Graphics::Effects::IGraphicsEffect_Impl for BackdropBlurEffect_Imp
     fn Name(&self) -> Result<HSTRING> {
         self.name
             .lock()
-            .map(|name| name.clone())
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))
+            .map(|n| n.clone())
+            .map_err(|_| E_INVALIDARG.into())
     }
 
     fn SetName(&self, name: &HSTRING) -> Result<()> {
-        let mut slot = self
-            .name
-            .lock()
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
-        *slot = name.clone();
+        *self.name.lock().map_err(|_| E_INVALIDARG)? = name.clone();
         Ok(())
     }
 }
@@ -81,17 +80,16 @@ impl IGraphicsEffectD2D1Interop_Impl for BackdropBlurEffect_Impl {
         &self,
         name: &windows::core::PCWSTR,
         index: *mut u32,
-        mapping: *mut windows::Win32::System::WinRT::Graphics::Direct2D::GRAPHICS_EFFECT_PROPERTY_MAPPING,
+        mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
     ) -> Result<()> {
         let name = unsafe { name.to_string() }.unwrap_or_default();
         if !matches!(
             name.as_str(),
             "BlurAmount" | "StandardDeviation" | "Optimization" | "BorderMode"
-        ) {
-            return Err(windows::core::Error::from(E_INVALIDARG));
-        }
-        if index.is_null() || mapping.is_null() {
-            return Err(windows::core::Error::from(E_INVALIDARG));
+        ) || index.is_null()
+            || mapping.is_null()
+        {
+            return Err(E_INVALIDARG.into());
         }
         unsafe {
             *index = 0;
@@ -110,21 +108,21 @@ impl IGraphicsEffectD2D1Interop_Impl for BackdropBlurEffect_Impl {
             1 => PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED.0 as u32)?
                 .cast(),
             2 => PropertyValue::CreateUInt32(D2D1_BORDER_MODE_HARD.0 as u32)?.cast(),
-            _ => Err(windows::core::Error::from(E_INVALIDARG)),
+            _ => Err(E_INVALIDARG.into()),
         }
     }
 
     fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
         if index != 0 {
-            return Err(windows::core::Error::from(E_INVALIDARG));
+            return Err(E_INVALIDARG.into());
         }
         self.source
             .lock()
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))?
+            .map_err(|_| E_INVALIDARG)?
             .as_ref()
             .map(EffectSourcePointer::clone_interface)
             .transpose()?
-            .ok_or_else(|| windows::core::Error::from(E_INVALIDARG))
+            .ok_or_else(|| E_INVALIDARG.into())
     }
 
     fn GetSourceCount(&self) -> Result<u32> {
@@ -132,131 +130,25 @@ impl IGraphicsEffectD2D1Interop_Impl for BackdropBlurEffect_Impl {
     }
 }
 
-#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
-struct LiquidDisplacementEffect {
-    name: Mutex<HSTRING>,
-    sources: Mutex<[Option<EffectSourcePointer>; 2]>,
-    scale: f32,
-}
-
-impl windows::Graphics::Effects::IGraphicsEffectSource_Impl for LiquidDisplacementEffect_Impl {}
-
-impl windows::Graphics::Effects::IGraphicsEffect_Impl for LiquidDisplacementEffect_Impl {
-    fn Name(&self) -> Result<HSTRING> {
-        self.name
-            .lock()
-            .map(|name| name.clone())
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))
-    }
-
-    fn SetName(&self, name: &HSTRING) -> Result<()> {
-        let mut slot = self
-            .name
-            .lock()
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
-        *slot = name.clone();
-        Ok(())
-    }
-}
-
-impl IGraphicsEffectD2D1Interop_Impl for LiquidDisplacementEffect_Impl {
-    fn GetEffectId(&self) -> Result<GUID> {
-        Ok(CLSID_D2D1DisplacementMap)
-    }
-
-    fn GetNamedPropertyMapping(
-        &self,
-        _name: &windows::core::PCWSTR,
-        index: *mut u32,
-        mapping: *mut windows::Win32::System::WinRT::Graphics::Direct2D::GRAPHICS_EFFECT_PROPERTY_MAPPING,
-    ) -> Result<()> {
-        if index.is_null() || mapping.is_null() {
-            return Err(windows::core::Error::from(E_INVALIDARG));
-        }
-        unsafe {
-            *index = 0;
-            *mapping = GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
-        }
-        Ok(())
-    }
-
-    fn GetPropertyCount(&self) -> Result<u32> {
-        Ok(3)
-    }
-
-    fn GetProperty(&self, index: u32) -> Result<windows::Foundation::IPropertyValue> {
-        match index {
-            0 => PropertyValue::CreateSingle(self.scale)?.cast(),
-            1 => PropertyValue::CreateUInt32(D2D1_CHANNEL_SELECTOR_R.0 as u32)?.cast(),
-            2 => PropertyValue::CreateUInt32(D2D1_CHANNEL_SELECTOR_G.0 as u32)?.cast(),
-            _ => Err(windows::core::Error::from(E_INVALIDARG)),
-        }
-    }
-
-    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
-        let sources = self
-            .sources
-            .lock()
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
-        sources
-            .get(index as usize)
-            .and_then(Option::as_ref)
-            .map(EffectSourcePointer::clone_interface)
-            .transpose()?
-            .ok_or_else(|| windows::core::Error::from(E_INVALIDARG))
-    }
-
-    fn GetSourceCount(&self) -> Result<u32> {
-        Ok(2)
-    }
-}
-
 pub(super) fn backdrop_material_brush(
     compositor: &Compositor,
-    sigma: f32,
-    refraction: f32,
-    displacement_brush: Option<&CompositionSurfaceBrush>,
+    blur_sigma: f32,
 ) -> Result<CompositionBrush> {
     let host_backdrop: CompositionBackdropBrush = compositor.CreateHostBackdropBrush()?;
-    if sigma <= 0.05 && refraction <= 0.001 {
+    if blur_sigma <= 0.05 {
         return host_backdrop.cast();
     }
-    let source_parameter = CompositionEffectSourceParameter::Create(&HSTRING::from("source"))?;
-    let source: IGraphicsEffectSource = source_parameter.cast()?;
-    let use_lens = refraction > 0.001 && displacement_brush.is_some();
-    let blur_sigma = if use_lens {
-        (sigma.max(0.0) * 0.08).clamp(1.5, 4.5)
-    } else {
-        (sigma.max(0.0) * 0.25).max(0.01)
-    };
-    let gaussian_effect = BackdropBlurEffect {
+    let source_param = CompositionEffectSourceParameter::Create(&HSTRING::from("source"))?;
+    let source: IGraphicsEffectSource = source_param.cast()?;
+    let sigma = (blur_sigma.max(0.0) * 0.25).max(0.01);
+    let blur_eff: IGraphicsEffect = BackdropBlurEffect {
         name: Mutex::new(HSTRING::from("GaussianBlurEffect")),
         source: Mutex::new(Some(EffectSourcePointer::new(source))),
-        sigma: blur_sigma,
-    };
-    let gaussian_graph: IGraphicsEffect = gaussian_effect.into();
-    let graphics_effect = if use_lens {
-        let gaussian_source: IGraphicsEffectSource = gaussian_graph.cast()?;
-        let disp_param = CompositionEffectSourceParameter::Create(&HSTRING::from("displacement"))?;
-        let disp_source: IGraphicsEffectSource = disp_param.cast()?;
-        let displacement: IGraphicsEffect = LiquidDisplacementEffect {
-            name: Mutex::new(HSTRING::from("LiquidDisplacement")),
-            sources: Mutex::new([
-                Some(EffectSourcePointer::new(gaussian_source)),
-                Some(EffectSourcePointer::new(disp_source)),
-            ]),
-            scale: (refraction * 38.0).clamp(0.0, 76.0),
-        }
-        .into();
-        displacement
-    } else {
-        gaussian_graph
-    };
-    let factory = compositor.CreateEffectFactory(&graphics_effect)?;
+        sigma,
+    }
+    .into();
+    let factory = compositor.CreateEffectFactory(&blur_eff)?;
     let brush = factory.CreateBrush()?;
     brush.SetSourceParameter(&HSTRING::from("source"), &host_backdrop)?;
-    if use_lens && let Some(disp) = displacement_brush {
-        brush.SetSourceParameter(&HSTRING::from("displacement"), disp)?;
-    }
     brush.cast()
 }

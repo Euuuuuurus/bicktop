@@ -353,10 +353,17 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            ensure_track_mouse_leave(hwnd);
             let (x, y) = unpack_panel_xy(app, lparam);
-            app.pointer_x = x;
-            app.pointer_y = y;
             if app.on_pointer_move(x, y) {
+                sync_animation_timers(hwnd, app);
+                invalidate(hwnd);
+            }
+            LRESULT(0)
+        }
+        0x02A3 => {
+            clear_track_mouse_leave();
+            if app.clear_pointer_hover() {
                 sync_animation_timers(hwnd, app);
                 invalidate(hwnd);
             }
@@ -465,66 +472,47 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
-        WM_SETCURSOR => {
-            let hit_test = (lparam.0 & 0xffff) as u32;
-            if hit_test == HTCLIENT {
-                let mut point = POINT::default();
-                // SAFETY: point is a valid out pointer.
-                if unsafe { GetCursorPos(&mut point) }.is_ok() {
-                    // SAFETY: hwnd and point are live on this UI thread.
-                    if unsafe { ScreenToClient(hwnd, &mut point) }.as_bool() {
-                        app.pointer_x = point.x - app.start_window_insets.0;
-                        app.pointer_y = point.y - app.start_window_insets.1;
-                    }
-                }
-                if let Some(cursors) = CURSORS.get() {
-                    let over_canvas_scrollbar =
-                        app.canvas_scrollbar_geometry().is_some_and(|geometry| {
-                            geometry.hit_test(app.pointer_x as f32, app.pointer_y as f32)
-                        });
-                    let over_folder_scrollbar = app
-                        .folder_list_scrollbar_at(app.pointer_x, app.pointer_y)
-                        .is_some();
-                    let over_panel_row = app.nav_panel.is_open()
-                        && app
-                            .panel_row_at_pointer(app.nav_panel, app.pointer_x, app.pointer_y)
-                            .is_some();
-                    let over_line_row = app.view_mode == bicktop_core::ViewMode::List
-                        && app.list_entry_at(app.pointer_x, app.pointer_y).is_some();
-                    let cursor = if app.context_menu.is_some() {
-                        if app.context_menu_accepts_pointer(app.pointer_x, app.pointer_y) {
-                            cursors.hand
-                        } else {
-                            cursors.arrow
-                        }
-                    } else if app.is_tile_dragging()
-                        || app.is_group_dragging()
-                        || app.is_group_drag_handle_at(app.pointer_x, app.pointer_y)
-                    {
-                        cursors.sizeall
-                    } else if over_panel_row
-                        || over_folder_scrollbar
-                        || over_canvas_scrollbar
-                        || over_line_row
-                    {
-                        cursors.hand
-                    } else if app.nav_consumes_pointer(app.pointer_x, app.pointer_y) {
-                        cursors.arrow
-                    } else if app.tile_at(app.pointer_x, app.pointer_y).is_some()
-                        || app.group_header_at(app.pointer_x, app.pointer_y).is_some()
-                    {
+        WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => {
+            let (mut cx, mut cy) = (app.pointer_x, app.pointer_y);
+            let mut pt = POINT::default();
+            if unsafe { GetCursorPos(&mut pt) }.is_ok()
+                && unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool()
+            {
+                cx = pt.x - app.start_window_insets.0;
+                cy = pt.y - app.start_window_insets.1;
+            }
+            if let Some(cursors) = CURSORS.get() {
+                let over_sb = app
+                    .canvas_scrollbar_geometry()
+                    .is_some_and(|g| g.hit_test(cx as f32, cy as f32));
+                let over_fsb = app.folder_list_scrollbar_at(cx, cy).is_some();
+                let over_panel = app.nav_panel.is_open()
+                    && app.panel_row_at_pointer(app.nav_panel, cx, cy).is_some();
+                let over_line = app.view_mode == bicktop_core::ViewMode::List
+                    && app.list_entry_at(cx, cy).is_some();
+                let cursor = if app.context_menu.is_some() {
+                    if app.context_menu_accepts_pointer(cx, cy) {
                         cursors.hand
                     } else {
                         cursors.arrow
-                    };
-                    // SAFETY: Cursor handles were loaded by LoadCursorW and stay valid.
-                    unsafe {
-                        SetCursor(Some(cursor));
                     }
-                    return LRESULT(1);
-                }
+                } else if app.is_tile_dragging()
+                    || app.is_group_dragging()
+                    || app.is_group_drag_handle_at(cx, cy)
+                {
+                    cursors.sizeall
+                } else if over_panel || over_fsb || over_sb || over_line {
+                    cursors.hand
+                } else if app.nav_consumes_pointer(cx, cy) {
+                    cursors.arrow
+                } else if app.tile_at(cx, cy).is_some() || app.group_header_at(cx, cy).is_some() {
+                    cursors.hand
+                } else {
+                    cursors.arrow
+                };
+                unsafe { SetCursor(Some(cursor)) };
+                return LRESULT(1);
             }
-            // SAFETY: Forwarding an unhandled message to the default procedure is valid.
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_RBUTTONUP => {
@@ -728,12 +716,13 @@ unsafe extern "system" fn window_proc(
                 || app.keyboard_focus_visible;
             let had_pointer_gesture = app.has_pointer_gesture();
             app.clear_transient_input();
+            let cleared_hover = app.clear_pointer_hover();
             let cancelled_gesture = app.cancel_pointer_interaction();
             if cancelled_gesture {
                 sync_animation_timers(hwnd, app);
                 schedule_pending_persist(hwnd, app);
             }
-            if had_transient_input || had_pointer_gesture || cancelled_gesture {
+            if had_transient_input || cleared_hover || had_pointer_gesture || cancelled_gesture {
                 invalidate(hwnd);
             }
             LRESULT(0)

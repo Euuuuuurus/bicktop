@@ -1,6 +1,28 @@
 use super::*;
 
 impl App {
+    pub fn clear_pointer_hover(&mut self) -> bool {
+        let was_in_bounds = self.pointer_x >= 0 || self.pointer_y >= 0;
+        let had = was_in_bounds
+            || self.hovered.is_some()
+            || self.hovered_list_tile.is_some()
+            || self.hovered_folder_row.is_some()
+            || self.hovered_group_header.is_some()
+            || self.folder_scrollbar_hovered_key.is_some()
+            || self.canvas_scrollbar_hovered
+            || self.hovered_rail_item.is_some();
+        self.pointer_x = -10_000;
+        self.pointer_y = -10_000;
+        self.hovered = None;
+        self.hovered_list_tile = None;
+        self.hovered_folder_row = None;
+        self.hovered_group_header = None;
+        self.folder_scrollbar_hovered_key = None;
+        self.canvas_scrollbar_hovered = false;
+        self.hovered_rail_item = None;
+        had
+    }
+
     pub fn on_pointer_move(&mut self, x: i32, y: i32) -> bool {
         let pointer_moved = self.pointer_x != x || self.pointer_y != y;
         self.pointer_x = x;
@@ -180,7 +202,25 @@ impl App {
             self.canvas_scrollbar_hovered = hovered_canvas_scrollbar;
             return true;
         }
-        pointer_moved && (self.hovered.is_some() || self.canvas_scrollbar_hovered)
+        if pointer_moved {
+            if self.hovered.is_some() || self.canvas_scrollbar_hovered {
+                return true;
+            }
+            if self.settings.hover_reveal_intensity > 0.001 && !self.tile_board.tiles.is_empty() {
+                let grid = self.geometry().grid;
+                let reveal_pad = 150.0 * grid.scale;
+                let fx = x as f32;
+                let fy = y as f32;
+                if fx >= grid.grid_left - reveal_pad
+                    && fx <= grid.viewport_right + reveal_pad
+                    && fy >= grid.grid_top - reveal_pad
+                    && fy <= grid.grid_bottom + reveal_pad
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub fn on_lbutton_down(&mut self, x: i32, y: i32, toggle: bool, range: bool) -> bool {

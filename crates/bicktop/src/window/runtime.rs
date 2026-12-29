@@ -252,8 +252,9 @@ pub(super) fn ensure_window_presenter(
     }
     if needs_recreate {
         app.window_presenter = None;
+        let material = system_material_parameters(app);
         let presenter = if app.run_mode == bicktop_core::RunMode::Start {
-            Presenter::create_transparent(hwnd, width, height, system_material_parameters(app))
+            Presenter::create_transparent(hwnd, width, height, material.as_ref())
         } else {
             Presenter::create(hwnd, width, height)
         }
@@ -263,7 +264,8 @@ pub(super) fn ensure_window_presenter(
     if let Some(presenter) = app.window_presenter.as_ref() {
         let (il, it, _, _) = app.start_window_insets;
         presenter.set_base_offset(il as f32, it as f32);
-        presenter.set_backdrop_mode(system_material_parameters(app));
+        let material = system_material_parameters(app);
+        presenter.set_backdrop_mode(material.as_ref());
         presenter.set_composition_shadow(composition_shadow_config(app));
     }
     Ok(())
@@ -276,11 +278,9 @@ pub(super) fn present_window_frame(
 ) -> Result<(), String> {
     ensure_window_presenter(hwnd, app, frame.width(), frame.height())?;
 
-    if let (Some(presenter), Some((sigma, refraction, corner_radius_px))) = (
-        app.window_presenter.as_ref(),
-        system_material_parameters(app),
-    ) {
-        presenter.set_backdrop_material(sigma, refraction, corner_radius_px);
+    let material = system_material_parameters(app);
+    if let (Some(presenter), Some(mat)) = (app.window_presenter.as_ref(), material.as_ref()) {
+        presenter.set_backdrop_material(mat);
     }
 
     let first = app
@@ -301,7 +301,7 @@ pub(super) fn present_window_frame(
                     hwnd,
                     frame.width(),
                     frame.height(),
-                    system_material_parameters(app),
+                    material.as_ref(),
                 )
             } else {
                 Presenter::create(hwnd, frame.width(), frame.height())
@@ -328,22 +328,87 @@ pub(super) fn present_window_frame(
     }
 }
 
-pub(super) fn system_material_parameters(app: &App) -> Option<(f32, f32, f32)> {
+pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::BackdropMaterial> {
     let scale = app.scale.max(0.75);
     app.uses_system_material()
         .then(|| match app.settings.background_effect {
-            bicktop_core::BackgroundEffect::Liquid => (
-                8.0 * scale,
-                app.settings.refraction_strength.max(0.0),
-                bicktop_core::DEFAULT_LIQUID_GLASS_RADIUS_DIP * scale,
-            ),
+            bicktop_core::BackgroundEffect::Liquid => {
+                let corner_radius_px = if app.settings.start_fullscreen {
+                    0.0
+                } else {
+                    app.settings.liquid_glass_radius_dip.max(0.0) * scale
+                };
+                let tile_lenses = if app.settings.tile_liquid_glass
+                    && app.view_mode == bicktop_core::ViewMode::Tiles
+                    && !app.nav_panel.is_open()
+                {
+                    let grid = app.geometry().grid;
+                    let layout = app.active_grouped_layout();
+                    let radius_px = app.settings.tile_corner_radius_dip.max(0.0) * scale;
+                    layout
+                        .placements
+                        .iter()
+                        .filter_map(|p| {
+                            let x = grid.grid_left + p.rect.x * grid.scale;
+                            let y = grid.grid_top + (p.rect.y - app.scroll_dip) * grid.scale;
+                            let w = p.rect.width * grid.scale;
+                            let h = p.rect.height * grid.scale;
+                            if x + w <= 0.0
+                                || y + h <= 0.0
+                                || x >= app.width as f32
+                                || y >= app.height as f32
+                            {
+                                return None;
+                            }
+                            Some(crate::presenter::TileLensRect {
+                                x,
+                                y,
+                                w,
+                                h,
+                                radius_px,
+                            })
+                        })
+                        .take(128)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let tint_bytes = app.settings.glass_tint_color.channels();
+                crate::presenter::BackdropMaterial {
+                    is_liquid: true,
+                    blur_sigma: app.settings.glass_blur_sigma.max(0.0) * scale,
+                    refraction: app.settings.refraction_strength.max(0.0),
+                    dispersion: app.settings.glass_dispersion.max(0.0),
+                    bevel_px: app.settings.glass_bevel_dip.max(6.0) * scale,
+                    corner_radius_px,
+                    glare_intensity: app.settings.glass_glare_intensity.max(0.0),
+                    tint_rgb: [
+                        f32::from(tint_bytes[0]) / 255.0,
+                        f32::from(tint_bytes[1]) / 255.0,
+                        f32::from(tint_bytes[2]) / 255.0,
+                    ],
+                    tint_opacity: app.settings.glass_tint_opacity.clamp(0.0, 1.0),
+                    tile_lenses,
+                }
+            }
             _ => {
-                let radius = if app.settings.start_fullscreen {
+                let corner_radius_px = if app.settings.start_fullscreen {
                     0.0
                 } else {
                     app.settings.panel_radius_dip.max(0.0) * scale
                 };
-                (app.settings.blur_sigma.max(0.0) * scale, 0.0, radius)
+                crate::presenter::BackdropMaterial {
+                    is_liquid: false,
+                    blur_sigma: app.settings.blur_sigma.max(0.0) * scale,
+                    refraction: 0.0,
+                    dispersion: 0.0,
+                    bevel_px: 0.0,
+                    corner_radius_px,
+                    glare_intensity: 0.0,
+                    tint_rgb: [0.0, 0.0, 0.0],
+                    tint_opacity: 0.0,
+                    tile_lenses: Vec::new(),
+                }
             }
         })
 }

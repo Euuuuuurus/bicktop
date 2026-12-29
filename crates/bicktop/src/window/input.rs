@@ -1,4 +1,30 @@
 use super::*;
+use std::cell::Cell;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+
+thread_local! {
+    static TRACKING_MOUSE_LEAVE: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn ensure_track_mouse_leave(hwnd: HWND) {
+    if TRACKING_MOUSE_LEAVE.with(|flag| flag.replace(true)) {
+        return;
+    }
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    // SAFETY: `hwnd` is live on this UI thread and `tme` lives through the call.
+    if unsafe { TrackMouseEvent(&mut tme) }.is_err() {
+        TRACKING_MOUSE_LEAVE.with(|flag| flag.set(false));
+    }
+}
+
+pub(super) fn clear_track_mouse_leave() {
+    TRACKING_MOUSE_LEAVE.with(|flag| flag.set(false));
+}
 
 pub(super) fn modifier_down(key: VIRTUAL_KEY) -> bool {
     // SAFETY: GetKeyState reads this UI thread's synchronous key state and has no pointer inputs.

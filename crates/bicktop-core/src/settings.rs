@@ -53,7 +53,7 @@ pub const DEFAULT_LIST_SORT_DESCENDING: bool = false;
 pub const DEFAULT_BACKGROUND_SOLID_COLOR: &str = "#14181F";
 pub const DEFAULT_SYNC_PINNED_START_ON_LAUNCH: bool = false;
 pub const DEFAULT_LIQUID_GLASS_RADIUS_DIP: f32 = 16.0;
-pub const LIQUID_GLASS_RADIUS_LIMITS: (f32, f32) = (8.0, 32.0);
+pub const LIQUID_GLASS_RADIUS_LIMITS: (f32, f32) = (0.0, 48.0);
 pub const DEFAULT_PANEL_RADIUS_DIP: f32 = 12.0;
 pub const PANEL_RADIUS_LIMITS: (f32, f32) = (0.0, 32.0);
 pub const DEFAULT_BACKGROUND_TRANSPARENCY: f32 = 0.40;
@@ -63,6 +63,15 @@ pub const DEFAULT_GLASS_TINT_OPACITY: f32 = 0.18;
 pub const GLASS_TINT_OPACITY_LIMITS: (f32, f32) = (0.0, 1.0);
 pub const DEFAULT_REFRACTION_STRENGTH: f32 = 1.0;
 pub const REFRACTION_STRENGTH_LIMITS: (f32, f32) = (0.0, 2.0);
+pub const DEFAULT_GLASS_DISPERSION: f32 = 0.85;
+pub const GLASS_DISPERSION_LIMITS: (f32, f32) = (0.0, 2.0);
+pub const DEFAULT_GLASS_BLUR_SIGMA: f32 = 2.0;
+pub const GLASS_BLUR_SIGMA_LIMITS: (f32, f32) = (0.0, 24.0);
+pub const DEFAULT_GLASS_BEVEL_DIP: f32 = 24.0;
+pub const GLASS_BEVEL_DIP_LIMITS: (f32, f32) = (6.0, 48.0);
+pub const DEFAULT_GLASS_GLARE_INTENSITY: f32 = 1.0;
+pub const GLASS_GLARE_INTENSITY_LIMITS: (f32, f32) = (0.0, 2.0);
+pub const DEFAULT_TILE_LIQUID_GLASS: bool = false;
 pub const DEFAULT_START_WIDTH_DIP: f32 = 960.0;
 pub const DEFAULT_START_HEIGHT_DIP: f32 = 640.0;
 pub const DEFAULT_SHOW_TILE_LABELS: bool = true;
@@ -329,6 +338,16 @@ pub struct Settings {
     pub glass_tint_color: RgbColor,
     pub glass_tint_opacity: f32,
     pub refraction_strength: f32,
+    #[serde(default = "default_glass_dispersion")]
+    pub glass_dispersion: f32,
+    #[serde(default = "default_glass_blur_sigma")]
+    pub glass_blur_sigma: f32,
+    #[serde(default = "default_glass_bevel_dip")]
+    pub glass_bevel_dip: f32,
+    #[serde(default = "default_glass_glare_intensity")]
+    pub glass_glare_intensity: f32,
+    #[serde(default)]
+    pub tile_liquid_glass: bool,
     pub sync_pinned_start_on_launch: bool,
     pub list_sort_mode: ListSortMode,
     pub list_sort_descending: bool,
@@ -405,6 +424,11 @@ impl Default for Settings {
                 .expect("static default color"),
             glass_tint_opacity: DEFAULT_GLASS_TINT_OPACITY,
             refraction_strength: DEFAULT_REFRACTION_STRENGTH,
+            glass_dispersion: DEFAULT_GLASS_DISPERSION,
+            glass_blur_sigma: DEFAULT_GLASS_BLUR_SIGMA,
+            glass_bevel_dip: DEFAULT_GLASS_BEVEL_DIP,
+            glass_glare_intensity: DEFAULT_GLASS_GLARE_INTENSITY,
+            tile_liquid_glass: DEFAULT_TILE_LIQUID_GLASS,
             sync_pinned_start_on_launch: DEFAULT_SYNC_PINNED_START_ON_LAUNCH,
             list_sort_mode: ListSortMode::NameInitial,
             list_sort_descending: DEFAULT_LIST_SORT_DESCENDING,
@@ -503,6 +527,26 @@ impl Settings {
             DEFAULT_REFRACTION_STRENGTH,
             REFRACTION_STRENGTH_LIMITS,
         );
+        self.glass_dispersion = sanitize_f32(
+            self.glass_dispersion,
+            DEFAULT_GLASS_DISPERSION,
+            GLASS_DISPERSION_LIMITS,
+        );
+        self.glass_blur_sigma = sanitize_f32(
+            self.glass_blur_sigma,
+            DEFAULT_GLASS_BLUR_SIGMA,
+            GLASS_BLUR_SIGMA_LIMITS,
+        );
+        self.glass_bevel_dip = sanitize_f32(
+            self.glass_bevel_dip,
+            DEFAULT_GLASS_BEVEL_DIP,
+            GLASS_BEVEL_DIP_LIMITS,
+        );
+        self.glass_glare_intensity = sanitize_f32(
+            self.glass_glare_intensity,
+            DEFAULT_GLASS_GLARE_INTENSITY,
+            GLASS_GLARE_INTENSITY_LIMITS,
+        );
         let (start_width, start_height) =
             clamp_start_size(self.start_width_dip, self.start_height_dip);
         self.start_width_dip = start_width;
@@ -537,6 +581,22 @@ impl Settings {
 
 fn default_icon_scale() -> f32 {
     DEFAULT_ICON_SCALE
+}
+
+fn default_glass_dispersion() -> f32 {
+    DEFAULT_GLASS_DISPERSION
+}
+
+fn default_glass_blur_sigma() -> f32 {
+    DEFAULT_GLASS_BLUR_SIGMA
+}
+
+fn default_glass_bevel_dip() -> f32 {
+    DEFAULT_GLASS_BEVEL_DIP
+}
+
+fn default_glass_glare_intensity() -> f32 {
+    DEFAULT_GLASS_GLARE_INTENSITY
 }
 
 fn default_taskbar_start_custom_color() -> RgbColor {

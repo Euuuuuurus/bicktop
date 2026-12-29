@@ -78,6 +78,7 @@ mod context_menu;
 mod footer;
 mod foundation;
 mod liquid_surface;
+mod liquid_tile;
 mod list;
 mod model;
 mod navigation;
@@ -220,6 +221,7 @@ struct CanvasTileVisual<'a> {
     hover_reveal_intensity: f32,
     pointer_x: i32,
     pointer_y: i32,
+    tile_glass: liquid_tile::TileGlassParams,
 }
 
 enum RevealSource<'a> {
@@ -365,6 +367,7 @@ pub(crate) struct RenderModel<'a> {
     context_menu_exit_elapsed_ms: u32,
     context_menu_exit_duration_ms: u32,
     gpu_window_motion: bool,
+    pub(crate) gpu_liquid_rendered: bool,
 }
 
 struct Painter<'a> {
@@ -452,7 +455,9 @@ impl<'a> Painter<'a> {
             }
         }
         if model.system_material {
-            self.draw_system_material_surface(model, left_right, height)?;
+            if !model.gpu_liquid_rendered {
+                self.draw_system_material_surface(model, left_right, height)?;
+            }
         } else if let Some(bitmap) = self.background_bitmap {
             // SAFETY: bitmap was created from model.wallpaper and remains live.
             unsafe {

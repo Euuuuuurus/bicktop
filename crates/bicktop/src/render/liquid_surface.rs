@@ -1,9 +1,159 @@
+//! Liquid Glass Studio optical rim generator and foreground material overlays.
+//!
+//! Renders zero-cost cached GPU bitmaps encoding:
+//! - Exact SDF squircle 3D surface normals (supports `radius = 0 px` sharp miters)
+//! - Schlick Fresnel grazing reflectance
+//! - Dual-opposing directional specular glare lobes (`-42°` and `+138°`)
+//! - Chromatic prism rim tint (cool ice-cyan vs warm champagne-amber)
+//! - 1.2 px outer micro-contrast edge so glass stays razor sharp over light UI
+
+use super::cache::GlassOverlayKey;
 use super::*;
+use crate::presenter::liquid_lens::{rounded_rect_sdf, squircle_bezel_optics};
+
+/// Generates a premultiplied BGRA optical rim overlay of size `(width, height)`.
+/// Interior pixels beyond `bevel_px` remain strictly transparent (`[0, 0, 0, 0]`).
+pub(super) fn generate_glass_rim_bgra(
+    width: u32,
+    height: u32,
+    corner_radius_px: f32,
+    bevel_px: f32,
+    dispersion: f32,
+    glare_intensity: f32,
+    is_tile: bool,
+) -> Vec<u8> {
+    let w = width.max(1) as usize;
+    let h = height.max(1) as usize;
+    let mut pixels = vec![0_u8; w * h * 4];
+    let wf = w as f32;
+    let hf = h as f32;
+    let cx = wf * 0.5;
+    let cy = hf * 0.5;
+    let hx = cx;
+    let hy = cy;
+    let r = corner_radius_px.clamp(0.0, hx.min(hy));
+    let bevel = bevel_px.clamp(3.0, 96.0).min((hx.min(hy) - 0.5).max(3.0));
+    let band = (bevel + 2.0).ceil() as usize;
+    let disp = dispersion.clamp(0.0, 2.0);
+    let glare_k = glare_intensity.clamp(0.0, 2.0);
+    let eps = 0.75_f32;
+    // Primary top-left overhead light at -42° (normalized).
+    let lx = -0.743_145_f32;
+    let ly = -0.669_131_f32;
+    let crest_scale = if is_tile { 0.88 } else { 0.78 };
+    let contrast_alpha = if is_tile { 0.24 } else { 0.22 };
+
+    for y in 0..h {
+        let in_y_band = y < band || y + band >= h;
+        let yf = y as f32 + 0.5;
+        let row_offset = y * w * 4;
+        for x in 0..w {
+            if !in_y_band && x >= band && x + band < w {
+                continue;
+            }
+            let xf = x as f32 + 0.5;
+            let d = rounded_rect_sdf(xf, yf, cx, cy, hx, hy, r);
+            if d >= 0.5 || -d >= bevel {
+                continue;
+            }
+            let edge_aa = (0.5 - d).clamp(0.0, 1.0);
+            let inside_d = (-d).max(0.0);
+            let t = (inside_d / bevel).clamp(0.0, 1.0);
+            let (_, nz) = squircle_bezel_optics(t);
+
+            // Outward gradient on SDF gives curved rim direction.
+            let gx = rounded_rect_sdf(xf + eps, yf, cx, cy, hx, hy, r)
+                - rounded_rect_sdf(xf - eps, yf, cx, cy, hx, hy, r);
+            let gy = rounded_rect_sdf(xf, yf + eps, cx, cy, hx, hy, r)
+                - rounded_rect_sdf(xf, yf - eps, cx, cy, hx, hy, r);
+            let len = (gx * gx + gy * gy).sqrt().max(1e-4);
+            let n2_len = (1.0 - nz * nz).max(0.0).sqrt();
+            let nx = gx / len * n2_len;
+            let ny = gy / len * n2_len;
+
+            // Schlick Fresnel grazing reflectance.
+            let fresnel = 0.04 + 0.96 * (1.0 - nz).powf(4.2);
+
+            // Dual opposing specular glare lobes (-42° primary, +138° bounce).
+            let dot_pos = (nx * lx + ny * ly).max(0.0);
+            let dot_neg = (-nx * lx - ny * ly).max(0.0);
+            let rim_falloff = (1.0 - t).powf(1.3);
+            let glare = (dot_pos.powf(3.0) + 0.65 * dot_neg.powf(3.2)) * rim_falloff * glare_k;
+
+            // Subtle crisp outer white specular crest right along the boundary.
+            let lip = (1.0 - inside_d / (if is_tile { 2.0 } else { 2.4 })).clamp(0.0, 1.0);
+            let white_a = ((fresnel * 0.42 + glare * 0.85 + lip * 0.34) * crest_scale * edge_aa)
+                .clamp(0.0, 0.92);
+
+            // Chromatic prism fringe (ice-cyan on top-left vs warm champagne on bottom-right).
+            let mut pr = white_a;
+            let mut pg = white_a;
+            let mut pb = white_a;
+            let mut out_a = white_a;
+
+            if disp > 0.01 {
+                let side = (gx / len * 0.707 - gy / len * 0.707).clamp(-1.0, 1.0);
+                let disp_w = (1.0 - t).powf(1.75) * fresnel * disp * 0.28 * edge_aa;
+                let (cr, cg, cb) = if side >= 0.0 {
+                    // Warm champagne-amber edge
+                    (1.0, 0.84, 0.56)
+                } else {
+                    // Cool ice-cyan edge
+                    (0.56, 0.92, 1.0)
+                };
+                let strength = disp_w * side.abs().powf(0.7).max(0.25);
+                pr += cr * strength;
+                pg += cg * strength;
+                pb += cb * strength;
+                out_a = (out_a + strength * 0.85).clamp(0.0, 0.95);
+            }
+
+            // Soft 1.2 px dark micro-contrast edge underneath bright crest.
+            let micro = if inside_d < 1.3 {
+                contrast_alpha * (1.0 - inside_d / 1.3) * edge_aa
+            } else {
+                0.0
+            };
+            let inv_w = 1.0 - out_a;
+            let final_a = (out_a + micro * inv_w).clamp(0.0, 1.0);
+            // Premultiplied RGB stays bounded by final_a.
+            let fr = pr.clamp(0.0, final_a);
+            let fg = pg.clamp(0.0, final_a);
+            let fb = pb.clamp(0.0, final_a);
+
+            let offset = row_offset + x * 4;
+            pixels[offset] = (fb * 255.0).round() as u8;
+            pixels[offset + 1] = (fg * 255.0).round() as u8;
+            pixels[offset + 2] = (fr * 255.0).round() as u8;
+            pixels[offset + 3] = (final_a * 255.0).round() as u8;
+        }
+    }
+    pixels
+}
+
+pub(super) fn quantize_glass_key(
+    w: u32,
+    h: u32,
+    radius_px: f32,
+    bevel_px: f32,
+    dispersion: f32,
+    glare_intensity: f32,
+    is_tile: bool,
+) -> GlassOverlayKey {
+    GlassOverlayKey {
+        w: w.max(1),
+        h: h.max(1),
+        r_q: (radius_px.clamp(0.0, 200.0) * 2.0).round() as u16,
+        bevel_q: (bevel_px.clamp(0.0, 200.0) * 2.0).round() as u16,
+        disp_q: (dispersion.clamp(0.0, 2.0) * 100.0).round() as u16,
+        glare_q: (glare_intensity.clamp(0.0, 2.0) * 100.0).round() as u16,
+        is_tile,
+    }
+}
 
 impl<'a> Painter<'a> {
     /// Renders the foreground optical overlay over the live system compositor
-    /// backdrop. No captured wallpaper or background image is drawn here: the
-    /// live window behind Start shows through the premultiplied alpha surface.
+    /// backdrop. No captured wallpaper or background image is drawn here.
     pub(super) fn draw_system_material_surface(
         &self,
         model: &RenderModel<'_>,
@@ -30,7 +180,6 @@ impl<'a> Painter<'a> {
             b: f32::from(rgb[2]) / 255.0,
             a: alpha,
         };
-        // SAFETY: Target and solid brush are live on the UI thread.
         unsafe {
             self.solid.SetColor(&wash);
             self.target.FillRectangle(&bounds, self.solid);
@@ -75,89 +224,50 @@ impl<'a> Painter<'a> {
         match effect {
             BackgroundEffect::Liquid => {
                 let rgb = model.settings.glass_tint_color.channels();
-                let radius = self.px(model.settings.liquid_glass_radius_dip.min(18.0));
+                let radius = self.px(model.settings.liquid_glass_radius_dip.min(20.0));
+                let w = (bounds.right - bounds.left).round().max(1.0) as u32;
+                let h = (bounds.bottom - bounds.top).round().max(1.0) as u32;
                 let tint = D2D1_COLOR_F {
                     r: f32::from(rgb[0]) / 255.0,
                     g: f32::from(rgb[1]) / 255.0,
                     b: f32::from(rgb[2]) / 255.0,
-                    a: (model.settings.glass_tint_opacity * 0.45 + 0.14).clamp(0.14, 0.46),
+                    a: (model.settings.glass_tint_opacity * 0.36 + 0.14).clamp(0.14, 0.44),
                 };
                 self.round_rect(bounds, radius, tint, fade(TEXT_PRIMARY, 0.0), 0.0);
-                let sheen = diagonal_gradient_brush(
-                    self.target,
-                    &[
-                        D2D1_GRADIENT_STOP {
-                            position: 0.0,
-                            color: self.faded(D2D1_COLOR_F {
-                                r: 1.0,
-                                g: 1.0,
-                                b: 1.0,
-                                a: 0.22,
-                            }),
-                        },
-                        D2D1_GRADIENT_STOP {
-                            position: 0.35,
-                            color: self.faded(D2D1_COLOR_F {
-                                r: 0.90,
-                                g: 0.96,
-                                b: 1.0,
-                                a: 0.04,
-                            }),
-                        },
-                        D2D1_GRADIENT_STOP {
-                            position: 1.0,
-                            color: self.faded(D2D1_COLOR_F {
-                                r: 0.72,
-                                g: 0.88,
-                                b: 1.0,
-                                a: 0.10,
-                            }),
-                        },
-                    ],
-                    bounds,
-                )?;
-                let rounded = D2D1_ROUNDED_RECT {
-                    rect: bounds,
-                    radiusX: radius,
-                    radiusY: radius,
-                };
-                unsafe {
-                    self.target.FillRoundedRectangle(&rounded, &sheen);
-                }
-                self.stroke_rounded_with_diagonal(
-                    bounds,
+                let bevel = (model.settings.glass_bevel_dip * self.scale * 0.55)
+                    .clamp(8.0, (w.min(h) as f32 * 0.38).max(8.0));
+                let key = quantize_glass_key(
+                    w,
+                    h,
                     radius,
-                    self.px(1.25).max(1.0),
-                    &[
-                        D2D1_GRADIENT_STOP {
-                            position: 0.0,
-                            color: self.faded(D2D1_COLOR_F {
-                                r: 1.0,
-                                g: 1.0,
-                                b: 1.0,
-                                a: 0.74,
-                            }),
-                        },
-                        D2D1_GRADIENT_STOP {
-                            position: 0.5,
-                            color: self.faded(D2D1_COLOR_F {
-                                r: 0.78,
-                                g: 0.93,
-                                b: 1.0,
-                                a: 0.28,
-                            }),
-                        },
-                        D2D1_GRADIENT_STOP {
-                            position: 1.0,
-                            color: self.faded(D2D1_COLOR_F {
-                                r: 0.94,
-                                g: 0.84,
-                                b: 1.0,
-                                a: 0.42,
-                            }),
-                        },
-                    ],
-                )
+                    bevel,
+                    model.settings.glass_dispersion,
+                    model.settings.glass_glare_intensity,
+                    true,
+                );
+                let bmp = self
+                    .resources
+                    .get_or_create_glass_overlay(self.target, key, || {
+                        generate_glass_rim_bgra(
+                            w,
+                            h,
+                            radius,
+                            bevel,
+                            model.settings.glass_dispersion,
+                            model.settings.glass_glare_intensity,
+                            true,
+                        )
+                    })?;
+                unsafe {
+                    self.target.DrawBitmap(
+                        &bmp,
+                        Some(&bounds),
+                        self.opacity.get().clamp(0.0, 1.0),
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+                Ok(())
             }
             BackgroundEffect::Acrylic => {
                 let rgb = model.settings.tint_color.channels();
@@ -205,202 +315,45 @@ impl<'a> Painter<'a> {
         bounds: D2D_RECT_F,
     ) -> Result<(), String> {
         let rgb = model.settings.glass_tint_color.channels();
-        // Keep interior crystal clear; tint subtly tints the glass volume.
-        let tint_alpha = (model.settings.glass_tint_opacity * 0.38).clamp(0.0, 0.45);
-        let radius = self.px(bicktop_core::DEFAULT_LIQUID_GLASS_RADIUS_DIP);
-        let strength = model.settings.refraction_strength.clamp(0.25, 2.0);
-        let wash = D2D1_COLOR_F {
-            r: f32::from(rgb[0]) / 255.0,
-            g: f32::from(rgb[1]) / 255.0,
-            b: f32::from(rgb[2]) / 255.0,
-            a: tint_alpha,
-        };
-        unsafe {
-            self.solid.SetColor(&wash);
-            self.target.FillRectangle(&bounds, self.solid);
+        let tint_alpha = (model.settings.glass_tint_opacity * 0.32).clamp(0.0, 0.42);
+        if tint_alpha > 0.001 {
+            let wash = D2D1_COLOR_F {
+                r: f32::from(rgb[0]) / 255.0,
+                g: f32::from(rgb[1]) / 255.0,
+                b: f32::from(rgb[2]) / 255.0,
+                a: tint_alpha,
+            };
+            unsafe {
+                self.solid.SetColor(&wash);
+                self.target.FillRectangle(&bounds, self.solid);
+            }
         }
 
-        // Top-left overhead specular sheen + bottom-right cool bounce reflection.
-        let sheen_stops = [
-            D2D1_GRADIENT_STOP {
-                position: 0.0,
-                color: self.faded(D2D1_COLOR_F {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: (0.18 * strength).min(0.28),
-                }),
-            },
-            D2D1_GRADIENT_STOP {
-                position: 0.22,
-                color: self.faded(D2D1_COLOR_F {
-                    r: 0.92,
-                    g: 0.98,
-                    b: 1.0,
-                    a: 0.03,
-                }),
-            },
-            D2D1_GRADIENT_STOP {
-                position: 0.72,
-                color: self.faded(D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                }),
-            },
-            D2D1_GRADIENT_STOP {
-                position: 1.0,
-                color: self.faded(D2D1_COLOR_F {
-                    r: 0.80,
-                    g: 0.93,
-                    b: 1.0,
-                    a: (0.09 * strength).min(0.16),
-                }),
-            },
-        ];
-        let sheen_brush = diagonal_gradient_brush(self.target, &sheen_stops, bounds)?;
-        unsafe {
-            self.target.FillRectangle(&bounds, &sheen_brush);
-        }
-
-        // Curved bezel dispersion fringe (cool cyan top-left, warm rose-lavender bottom-right).
-        let glow_width = self.px(8.0).max(3.0);
-        self.stroke_rounded_with_diagonal(
-            bounds,
-            radius,
-            glow_width,
-            &[
-                D2D1_GRADIENT_STOP {
-                    position: 0.0,
-                    color: self.faded(D2D1_COLOR_F {
-                        r: 0.62,
-                        g: 0.91,
-                        b: 1.0,
-                        a: (0.18 * strength).min(0.30),
-                    }),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 0.45,
-                    color: self.faded(D2D1_COLOR_F {
-                        r: 0.90,
-                        g: 0.96,
-                        b: 1.0,
-                        a: 0.02,
-                    }),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 1.0,
-                    color: self.faded(D2D1_COLOR_F {
-                        r: 0.95,
-                        g: 0.78,
-                        b: 1.0,
-                        a: (0.15 * strength).min(0.24),
-                    }),
-                },
-            ],
-        )?;
-
-        // Crisp 1.25 DIP outer specular rim crest along the rounded glass edge.
-        let rim_width = self.px(1.25).max(1.0);
-        self.stroke_rounded_with_diagonal(
-            bounds,
-            radius,
-            rim_width,
-            &[
-                D2D1_GRADIENT_STOP {
-                    position: 0.0,
-                    color: self.faded(D2D1_COLOR_F {
-                        r: 1.0,
-                        g: 1.0,
-                        b: 1.0,
-                        a: (0.82 * strength).min(0.95),
-                    }),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 0.30,
-                    color: self.faded(D2D1_COLOR_F {
-                        r: 0.78,
-                        g: 0.94,
-                        b: 1.0,
-                        a: (0.34 * strength).min(0.50),
-                    }),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 0.68,
-                    color: self.faded(D2D1_COLOR_F {
-                        r: 0.94,
-                        g: 0.80,
-                        b: 1.0,
-                        a: (0.22 * strength).min(0.36),
-                    }),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 1.0,
-                    color: self.faded(D2D1_COLOR_F {
-                        r: 0.88,
-                        g: 0.95,
-                        b: 1.0,
-                        a: (0.48 * strength).min(0.68),
-                    }),
-                },
-            ],
-        )
-    }
-
-    fn stroke_rounded_with_diagonal(
-        &self,
-        bounds: D2D_RECT_F,
-        radius: f32,
-        stroke_width: f32,
-        stops: &[D2D1_GRADIENT_STOP],
-    ) -> Result<(), String> {
-        let brush = diagonal_gradient_brush(self.target, stops, bounds)?;
-        let inset = stroke_width * 0.5;
-        let rounded = D2D1_ROUNDED_RECT {
-            rect: rect(
-                bounds.left + inset,
-                bounds.top + inset,
-                bounds.right - inset,
-                bounds.bottom - inset,
-            ),
-            radiusX: (radius - inset).max(0.0),
-            radiusY: (radius - inset).max(0.0),
+        let w = (bounds.right - bounds.left).round().max(1.0) as u32;
+        let h = (bounds.bottom - bounds.top).round().max(1.0) as u32;
+        let radius = if model.settings.start_fullscreen {
+            0.0
+        } else {
+            self.px(model.settings.liquid_glass_radius_dip.max(0.0))
         };
-        // SAFETY: Target and brush share this UI-thread frame lifetime.
+        let bevel = (model.settings.glass_bevel_dip * self.scale).clamp(6.0, 96.0);
+        let disp = model.settings.glass_dispersion;
+        let glare = model.settings.glass_glare_intensity;
+        let key = quantize_glass_key(w, h, radius, bevel, disp, glare, false);
+        let bmp = self
+            .resources
+            .get_or_create_glass_overlay(self.target, key, || {
+                generate_glass_rim_bgra(w, h, radius, bevel, disp, glare, false)
+            })?;
         unsafe {
-            self.target.DrawRoundedRectangle(
-                &rounded,
-                &brush,
-                stroke_width,
-                None::<&windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle>,
+            self.target.DrawBitmap(
+                &bmp,
+                Some(&bounds),
+                self.opacity.get().clamp(0.0, 1.0),
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
             );
         }
         Ok(())
     }
-}
-
-fn diagonal_gradient_brush(
-    target: &ID2D1RenderTarget,
-    stops: &[D2D1_GRADIENT_STOP],
-    bounds: D2D_RECT_F,
-) -> Result<ID2D1LinearGradientBrush, String> {
-    // SAFETY: Stops are contiguous and target is live on the UI thread.
-    let collection = unsafe {
-        target.CreateGradientStopCollection(stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-    }
-    .map_err(|error| format!("创建玻璃渐变停靠点失败：{error}"))?;
-    let properties = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-        startPoint: Vector2 {
-            x: bounds.left,
-            y: bounds.top,
-        },
-        endPoint: Vector2 {
-            x: bounds.right.max(bounds.left + 1.0),
-            y: bounds.bottom.max(bounds.top + 1.0),
-        },
-    };
-    // SAFETY: Properties are initialized and collection outlives this call.
-    unsafe { target.CreateLinearGradientBrush(&properties, None, &collection) }
-        .map_err(|error| format!("创建玻璃渐变画刷失败：{error}"))
 }

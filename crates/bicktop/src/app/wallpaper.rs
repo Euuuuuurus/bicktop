@@ -252,7 +252,7 @@ fn render_background(
         BackgroundEffect::Custom if desktop => 0.0,
         BackgroundEffect::Custom if settings.start_fullscreen => 0.0,
         BackgroundEffect::Custom | BackgroundEffect::Acrylic => settings.panel_radius_dip,
-        BackgroundEffect::Liquid => bicktop_core::DEFAULT_LIQUID_GLASS_RADIUS_DIP,
+        BackgroundEffect::Liquid => settings.liquid_glass_radius_dip,
     };
     let radius = radius_dip * buffer_scale;
     let (sigma, tint, tint_opacity) = match effect {
@@ -266,7 +266,11 @@ fn render_background(
             settings.tint_color,
             (1.0 - settings.background_transparency).clamp(0.1, 0.9),
         ),
-        BackgroundEffect::Liquid => (8.0, settings.glass_tint_color, settings.glass_tint_opacity),
+        BackgroundEffect::Liquid => (
+            settings.glass_blur_sigma,
+            settings.glass_tint_color,
+            settings.glass_tint_opacity,
+        ),
     };
     let underlay_origin_x = viewport.origin_x.div_euclid(divisor as i32);
     let underlay_origin_y = viewport.origin_y.div_euclid(divisor as i32);

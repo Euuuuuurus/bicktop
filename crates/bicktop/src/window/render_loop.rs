@@ -76,12 +76,13 @@ pub(super) fn render_current_frame(hwnd: HWND, app: &mut App) {
             };
 
         let mut presented_gpu = false;
+        let material = system_material_parameters(app);
         if can_gpu_direct && let Some(mut presenter) = app.window_presenter.take() {
-            if let Some((sigma, refraction, corner_radius_px)) = system_material_parameters(app) {
-                presenter.set_backdrop_material(sigma, refraction, corner_radius_px);
+            if let Some(mat) = material.as_ref() {
+                presenter.set_backdrop_material(mat);
             }
-            let model = render::build_live_model(app, gpu_window_motion);
-            let res = presenter.present_live_gpu(&model, vsync);
+            let mut model = render::build_live_model(app, gpu_window_motion);
+            let res = presenter.present_live_gpu(&mut model, vsync);
             drop(model);
             match res {
                 Ok(()) => {
@@ -95,14 +96,12 @@ pub(super) fn render_current_frame(hwnd: HWND, app: &mut App) {
                     if ensure_window_presenter(hwnd, app, width, height).is_ok()
                         && let Some(mut retry) = app.window_presenter.take()
                     {
-                        if let Some((sigma, refraction, corner_radius_px)) =
-                            system_material_parameters(app)
-                        {
-                            retry.set_backdrop_material(sigma, refraction, corner_radius_px);
+                        if let Some(mat) = material.as_ref() {
+                            retry.set_backdrop_material(mat);
                         }
-                        let model = render::build_live_model(app, gpu_window_motion);
+                        let mut model = render::build_live_model(app, gpu_window_motion);
                         let retry_ok = retry.supports_gpu_direct_render()
-                            && retry.present_live_gpu(&model, vsync).is_ok();
+                            && retry.present_live_gpu(&mut model, vsync).is_ok();
                         drop(model);
                         app.window_presenter = Some(retry);
                         if retry_ok {

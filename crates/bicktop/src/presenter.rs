@@ -32,7 +32,9 @@ use crate::render::Frame;
 mod backdrop_effects;
 pub(crate) mod compositor_motion;
 mod d2d_gpu;
-mod liquid_lens;
+mod liquid_gpu;
+pub(crate) mod liquid_lens;
+pub(crate) use liquid_lens::{BackdropMaterial, TileLensRect};
 mod windows_composition;
 
 const DXGI_STATUS_OCCLUDED: HRESULT = HRESULT(0x087A_0001_u32 as i32);
@@ -89,6 +91,7 @@ pub struct Presenter {
     context: ID3D11DeviceContext,
     staging: RefCell<Option<ID3D11Texture2D>>,
     gpu_d2d: Option<d2d_gpu::GpuDirect2D>,
+    live_liquid: RefCell<liquid_gpu::LiveLiquidState>,
     surface: Surface,
     width: u32,
     height: u32,
@@ -111,7 +114,9 @@ impl Drop for Presenter {
 }
 
 impl Presenter {
+    #[allow(clippy::too_many_arguments)]
     fn assemble(
+        hwnd: HWND,
         device: ID3D11Device,
         context: ID3D11DeviceContext,
         surface: Surface,
@@ -137,6 +142,7 @@ impl Presenter {
             context,
             staging: RefCell::new(None),
             gpu_d2d,
+            live_liquid: RefCell::new(liquid_gpu::LiveLiquidState::new(hwnd)),
             surface,
             width,
             height,
@@ -153,7 +159,7 @@ impl Presenter {
         hwnd: HWND,
         width: u32,
         height: u32,
-        material: Option<(f32, f32, f32)>,
+        material: Option<&BackdropMaterial>,
     ) -> std::result::Result<Self, String> {
         let width = width.max(1);
         let height = height.max(1);
@@ -168,7 +174,8 @@ impl Presenter {
             },
         ) {
             Ok((surface, waitable)) => {
-                return Ok(Self::assemble(
+                let presenter = Self::assemble(
+                    hwnd,
                     device,
                     context,
                     Surface::WindowsComposition {
@@ -178,7 +185,9 @@ impl Presenter {
                     height,
                     Strategy::WindowsComposition,
                     waitable,
-                ));
+                );
+                presenter.live_liquid.borrow_mut().set_material(material);
+                return Ok(presenter);
             }
             Err(error) => {
                 eprintln!("Windows Composition backdrop unavailable: {error}");
@@ -189,6 +198,7 @@ impl Presenter {
             create_composition_surface(&device, hwnd, width, height)
                 .map_err(|error| format!("创建透明 DirectComposition 表面失败：{error}"))?;
         let presenter = Self::assemble(
+            hwnd,
             device,
             context,
             Surface::DirectComposition {
@@ -217,6 +227,7 @@ impl Presenter {
         let composition_error = match create_composition_surface(&device, hwnd, width, height) {
             Ok((dcomp_device, target, visual, swap_chain, waitable)) => {
                 let presenter = Self::assemble(
+                    hwnd,
                     device,
                     context,
                     Surface::DirectComposition {
@@ -251,6 +262,7 @@ impl Presenter {
             })?;
 
         Ok(Self::assemble(
+            hwnd,
             device,
             context,
             Surface::Window { swap_chain },
@@ -331,6 +343,9 @@ impl Presenter {
     }
 
     pub fn set_base_offset(&self, left: f32, top: f32) {
+        self.live_liquid
+            .borrow_mut()
+            .set_panel_insets(left.round() as i32, top.round() as i32);
         if let Surface::WindowsComposition { surface } = &self.surface {
             surface.set_base_offset(left, top);
         }
@@ -342,9 +357,13 @@ impl Presenter {
         }
     }
 
-    pub fn set_backdrop_mode(&self, material: Option<(f32, f32, f32)>) {
+    pub fn set_backdrop_mode(&self, material: Option<&BackdropMaterial>) {
+        self.live_liquid.borrow_mut().set_material(material);
         if let Surface::WindowsComposition { surface } = &self.surface {
             surface.set_backdrop_mode(material);
+            if material.is_none_or(|m| !m.is_liquid) {
+                surface.set_backdrop_hidden_for_gpu_liquid(false);
+            }
         }
     }
 
@@ -367,15 +386,8 @@ impl Presenter {
         }
     }
 
-    pub fn set_backdrop_material(
-        &self,
-        blur_sigma: f32,
-        refraction_strength: f32,
-        corner_radius_px: f32,
-    ) {
-        if let Surface::WindowsComposition { surface } = &self.surface {
-            surface.set_backdrop_mode(Some((blur_sigma, refraction_strength, corner_radius_px)));
-        }
+    pub fn set_backdrop_material(&self, material: &BackdropMaterial) {
+        self.set_backdrop_mode(Some(material));
     }
 
     pub fn set_motion(&self, motion: crate::render::BackdropMotion) -> bool {
@@ -391,7 +403,7 @@ impl Presenter {
     /// presents with optional hardware VSync (`Present(1, 0)`).
     pub fn present_live_gpu(
         &mut self,
-        model: &crate::render::RenderModel<'_>,
+        model: &mut crate::render::RenderModel<'_>,
         vsync: bool,
     ) -> std::result::Result<(), PresentError> {
         if model.width != self.width || model.height != self.height {
@@ -408,7 +420,24 @@ impl Presenter {
                 swap_chain
             }
         };
-        let motion = match gpu.render_to_swap_chain(swap_chain, model) {
+        let gpu_liquid_drawn = self.live_liquid.borrow_mut().try_render(
+            &self.device,
+            &self.context,
+            swap_chain,
+            self.width,
+            self.height,
+        );
+        if let Surface::WindowsComposition { surface } = &self.surface {
+            surface.set_backdrop_hidden_for_gpu_liquid(gpu_liquid_drawn);
+        }
+        model.gpu_liquid_rendered = gpu_liquid_drawn;
+        let motion = match gpu.render_to_swap_chain(
+            &self.device,
+            &self.context,
+            swap_chain,
+            model,
+            !gpu_liquid_drawn,
+        ) {
             Ok(motion) => motion,
             Err(d2d_gpu::GpuDrawError::Dxgi(error)) => {
                 let classified = self.classify_error(error);

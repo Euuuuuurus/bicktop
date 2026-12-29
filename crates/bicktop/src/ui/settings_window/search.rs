@@ -71,8 +71,8 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::Theme,
     },
     SettingsSearchItem {
-        title: "液态玻璃色调浓度与折射强度",
-        keywords: "glass tint refraction 折射 色调 玻璃",
+        title: "液态玻璃圆角、折射、色散、边缘厚度、磨砂模糊与高光",
+        keywords: "glass tint refraction dispersion bevel blur glare radius 折射 色散 边缘 高光 圆角 磨砂 色调 玻璃",
         page: SettingsPage::Theme,
     },
     SettingsSearchItem {
@@ -88,6 +88,11 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
     SettingsSearchItem {
         title: "图标整体缩放",
         keywords: "icon scale size 图标 大小 缩放",
+        page: SettingsPage::TilesAndLayout,
+    },
+    SettingsSearchItem {
+        title: "磁贴液态玻璃效果",
+        keywords: "tile liquid glass 磁贴 液态玻璃 折射 色散 高光",
         page: SettingsPage::TilesAndLayout,
     },
     SettingsSearchItem {
@@ -201,6 +206,17 @@ pub fn slider_edit_seed(settings: &Settings, id: SettingsControlId) -> String {
             format!("{}", (settings.glass_tint_opacity * 100.0).round() as i32)
         }
         SettingsControlId::RefractionSlider => format!("{:.2}", settings.refraction_strength),
+        SettingsControlId::LiquidRadiusSlider => {
+            format!("{}", settings.liquid_glass_radius_dip.round() as i32)
+        }
+        SettingsControlId::GlassDispersionSlider => format!("{:.2}", settings.glass_dispersion),
+        SettingsControlId::GlassBevelSlider => {
+            format!("{}", settings.glass_bevel_dip.round() as i32)
+        }
+        SettingsControlId::GlassBlurSlider => {
+            format!("{}", settings.glass_blur_sigma.round() as i32)
+        }
+        SettingsControlId::GlassGlareSlider => format!("{:.2}", settings.glass_glare_intensity),
         SettingsControlId::BrightnessSlider => {
             format!(
                 "{}",
@@ -282,6 +298,26 @@ pub fn apply_slider_numeric_text(
             settings.refraction_strength =
                 val.clamp(REFRACTION_STRENGTH_LIMITS.0, REFRACTION_STRENGTH_LIMITS.1);
         }
+        SettingsControlId::LiquidRadiusSlider => {
+            let (lo, hi) = bicktop_core::LIQUID_GLASS_RADIUS_LIMITS;
+            settings.liquid_glass_radius_dip = val.clamp(lo, hi);
+        }
+        SettingsControlId::GlassDispersionSlider => {
+            let (lo, hi) = bicktop_core::GLASS_DISPERSION_LIMITS;
+            settings.glass_dispersion = val.clamp(lo, hi);
+        }
+        SettingsControlId::GlassBevelSlider => {
+            let (lo, hi) = bicktop_core::GLASS_BEVEL_DIP_LIMITS;
+            settings.glass_bevel_dip = val.clamp(lo, hi);
+        }
+        SettingsControlId::GlassBlurSlider => {
+            let (lo, hi) = bicktop_core::GLASS_BLUR_SIGMA_LIMITS;
+            settings.glass_blur_sigma = val.clamp(lo, hi);
+        }
+        SettingsControlId::GlassGlareSlider => {
+            let (lo, hi) = bicktop_core::GLASS_GLARE_INTENSITY_LIMITS;
+            settings.glass_glare_intensity = val.clamp(lo, hi);
+        }
         SettingsControlId::BrightnessSlider => {
             let frac = if val > 1.0 { val / 100.0 } else { val.abs() };
             settings.wallpaper_brightness = -frac.clamp(0.0, 1.0);
@@ -351,6 +387,21 @@ pub fn reset_slider_to_default(settings: &mut Settings, id: SettingsControlId) -
         SettingsControlId::RefractionSlider => {
             settings.refraction_strength = DEFAULT_REFRACTION_STRENGTH;
         }
+        SettingsControlId::LiquidRadiusSlider => {
+            settings.liquid_glass_radius_dip = bicktop_core::DEFAULT_LIQUID_GLASS_RADIUS_DIP;
+        }
+        SettingsControlId::GlassDispersionSlider => {
+            settings.glass_dispersion = bicktop_core::DEFAULT_GLASS_DISPERSION;
+        }
+        SettingsControlId::GlassBevelSlider => {
+            settings.glass_bevel_dip = bicktop_core::DEFAULT_GLASS_BEVEL_DIP;
+        }
+        SettingsControlId::GlassBlurSlider => {
+            settings.glass_blur_sigma = bicktop_core::DEFAULT_GLASS_BLUR_SIGMA;
+        }
+        SettingsControlId::GlassGlareSlider => {
+            settings.glass_glare_intensity = bicktop_core::DEFAULT_GLASS_GLARE_INTENSITY;
+        }
         SettingsControlId::BrightnessSlider => {
             settings.wallpaper_brightness = DEFAULT_WALLPAPER_BRIGHTNESS;
         }
@@ -416,6 +467,28 @@ pub fn nudge_slider(settings: &mut Settings, id: SettingsControlId, steps: f32) 
         SettingsControlId::RefractionSlider => {
             settings.refraction_strength = (settings.refraction_strength + steps * 0.1)
                 .clamp(REFRACTION_STRENGTH_LIMITS.0, REFRACTION_STRENGTH_LIMITS.1);
+        }
+        SettingsControlId::LiquidRadiusSlider => {
+            let (lo, hi) = bicktop_core::LIQUID_GLASS_RADIUS_LIMITS;
+            settings.liquid_glass_radius_dip =
+                (settings.liquid_glass_radius_dip + steps * 2.0).clamp(lo, hi);
+        }
+        SettingsControlId::GlassDispersionSlider => {
+            let (lo, hi) = bicktop_core::GLASS_DISPERSION_LIMITS;
+            settings.glass_dispersion = (settings.glass_dispersion + steps * 0.1).clamp(lo, hi);
+        }
+        SettingsControlId::GlassBevelSlider => {
+            let (lo, hi) = bicktop_core::GLASS_BEVEL_DIP_LIMITS;
+            settings.glass_bevel_dip = (settings.glass_bevel_dip + steps * 2.0).clamp(lo, hi);
+        }
+        SettingsControlId::GlassBlurSlider => {
+            let (lo, hi) = bicktop_core::GLASS_BLUR_SIGMA_LIMITS;
+            settings.glass_blur_sigma = (settings.glass_blur_sigma + steps * 1.0).clamp(lo, hi);
+        }
+        SettingsControlId::GlassGlareSlider => {
+            let (lo, hi) = bicktop_core::GLASS_GLARE_INTENSITY_LIMITS;
+            settings.glass_glare_intensity =
+                (settings.glass_glare_intensity + steps * 0.1).clamp(lo, hi);
         }
         SettingsControlId::BrightnessSlider => {
             let dim = (-settings.wallpaper_brightness + steps * 0.05).clamp(0.0, 1.0);

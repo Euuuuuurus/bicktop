@@ -2,6 +2,18 @@ use super::*;
 
 pub(super) const MAX_RECYCLED_FRAME_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CACHED_ICON_BITMAPS: usize = 512;
+const MAX_CACHED_GLASS_TILE_OVERLAYS: usize = 64;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) struct GlassOverlayKey {
+    pub w: u32,
+    pub h: u32,
+    pub r_q: u16,
+    pub bevel_q: u16,
+    pub disp_q: u16,
+    pub glare_q: u16,
+    pub is_tile: bool,
+}
 
 thread_local! {
     pub(super) static RENDER_CACHE: RefCell<Option<RenderCache>> = const { RefCell::new(None) };
@@ -17,6 +29,8 @@ pub(crate) struct RenderResources {
     pub(super) window_mask_layer: ID2D1Layer,
     pub(super) window_mask_geom: RefCell<Option<(u32, u32, u32, ID2D1RoundedRectangleGeometry)>>,
     pub(super) icon_bitmaps: RefCell<HashMap<u64, ID2D1Bitmap>>,
+    pub(super) glass_panel_overlay: RefCell<Option<(GlassOverlayKey, ID2D1Bitmap)>>,
+    pub(super) glass_tile_overlays: RefCell<HashMap<GlassOverlayKey, ID2D1Bitmap>>,
     pub(super) wallpaper_bitmap: Option<(u64, ID2D1Bitmap)>,
 }
 
@@ -77,8 +91,58 @@ impl RenderResources {
             window_mask_layer,
             window_mask_geom: RefCell::new(None),
             icon_bitmaps: RefCell::new(HashMap::new()),
+            glass_panel_overlay: RefCell::new(None),
+            glass_tile_overlays: RefCell::new(HashMap::new()),
             wallpaper_bitmap: None,
         })
+    }
+
+    pub(super) fn get_or_create_glass_overlay(
+        &self,
+        target: &ID2D1RenderTarget,
+        key: GlassOverlayKey,
+        builder: impl FnOnce() -> Vec<u8>,
+    ) -> Result<ID2D1Bitmap, String> {
+        if key.is_tile {
+            if let Some(bmp) = self.glass_tile_overlays.borrow().get(&key) {
+                return Ok(bmp.clone());
+            }
+        } else if let Some((k, bmp)) = self.glass_panel_overlay.borrow().as_ref()
+            && *k == key
+        {
+            return Ok(bmp.clone());
+        }
+        let pixels = builder();
+        let properties = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let bitmap = unsafe {
+            target.CreateBitmap(
+                D2D_SIZE_U {
+                    width: key.w.max(1),
+                    height: key.h.max(1),
+                },
+                Some(pixels.as_ptr().cast()),
+                key.w.max(1).saturating_mul(4),
+                &properties,
+            )
+        }
+        .map_err(|error| format!("创建液态玻璃光学边缘位图失败：{error}"))?;
+        if key.is_tile {
+            let mut map = self.glass_tile_overlays.borrow_mut();
+            if map.len() >= MAX_CACHED_GLASS_TILE_OVERLAYS {
+                map.clear();
+            }
+            map.insert(key, bitmap.clone());
+        } else {
+            *self.glass_panel_overlay.borrow_mut() = Some((key, bitmap.clone()));
+        }
+        Ok(bitmap)
     }
 
     pub(crate) fn resize_height(

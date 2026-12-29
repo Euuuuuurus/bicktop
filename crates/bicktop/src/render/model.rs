@@ -550,6 +550,7 @@ impl<'a> RenderModel<'a> {
             context_menu_exit_elapsed_ms: app.context_menu_exit_elapsed_ms,
             context_menu_exit_duration_ms: app.scaled_animation_duration(110),
             gpu_window_motion: false,
+            gpu_liquid_rendered: false,
         }
     }
 

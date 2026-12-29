@@ -67,7 +67,7 @@ pub(super) fn composition_shadow_config(
         bicktop_core::WindowShadowLevel::Deep => 0.52,
     };
     let corner_dip = match app.settings.background_effect {
-        bicktop_core::BackgroundEffect::Liquid => bicktop_core::DEFAULT_LIQUID_GLASS_RADIUS_DIP,
+        bicktop_core::BackgroundEffect::Liquid => app.settings.liquid_glass_radius_dip.max(0.0),
         _ => app.settings.panel_radius_dip.max(0.0),
     };
     Some(crate::presenter::compositor_motion::ShadowConfig {

@@ -453,6 +453,7 @@ fn synthetic_render_model_with_options<'a>(
         context_menu_exit_elapsed_ms: 0,
         context_menu_exit_duration_ms: 0,
         gpu_window_motion: false,
+        gpu_liquid_rendered: false,
     };
     apply_synthetic_p3_5_scenario(&mut model, scenario, progress, width, height, background);
     model

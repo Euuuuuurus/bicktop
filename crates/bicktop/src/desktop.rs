@@ -290,12 +290,12 @@ impl DesktopRuntime {
                 .as_ref()
                 .is_some_and(Presenter::supports_gpu_direct_render);
         if can_gpu {
-            let model = crate::render::build_live_model(app, false);
+            let mut model = crate::render::build_live_model(app, false);
             let first = self
                 .presenter
                 .as_mut()
                 .expect("presenter initialized")
-                .present_live_gpu(&model, vsync);
+                .present_live_gpu(&mut model, vsync);
             match first {
                 Ok(()) => return Ok(()),
                 Err(PresentError::DeviceLost) => {
@@ -305,7 +305,7 @@ impl DesktopRuntime {
                         .presenter
                         .as_mut()
                         .expect("retry presenter initialized")
-                        .present_live_gpu(&model, vsync)
+                        .present_live_gpu(&mut model, vsync)
                         .is_ok()
                     {
                         return Ok(());

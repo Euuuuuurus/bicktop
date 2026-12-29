@@ -8,10 +8,8 @@ pub(crate) fn window_corner_radius_px(model: &RenderModel<'_>) -> f32 {
         return 0.0;
     }
     let radius_dip = match model.settings.background_effect {
-        BackgroundEffect::Liquid => bicktop_core::DEFAULT_LIQUID_GLASS_RADIUS_DIP,
-        BackgroundEffect::Custom | BackgroundEffect::Acrylic if model.settings.start_fullscreen => {
-            0.0
-        }
+        _ if model.settings.start_fullscreen => 0.0,
+        BackgroundEffect::Liquid => model.settings.liquid_glass_radius_dip,
         BackgroundEffect::Custom | BackgroundEffect::Acrylic => model.settings.panel_radius_dip,
     };
     radius_dip.max(0.0) * model.scale

@@ -25,84 +25,7 @@ const PAGE_TITLE_TOP_DIP: f32 = 32.0;
 const PAGE_TITLE_HEIGHT_DIP: f32 = 40.0;
 const CONTENT_START_DIP: f32 = 96.0;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SettingsPage {
-    ModeAndSummon,
-    Theme,
-    TilesAndLayout,
-    Motion,
-    ListView,
-    ConfigAndSync,
-    TaskbarHost,
-    About,
-}
-
-impl SettingsPage {
-    pub const ALL: [Self; 8] = [
-        Self::ModeAndSummon,
-        Self::Theme,
-        Self::TilesAndLayout,
-        Self::Motion,
-        Self::ListView,
-        Self::ConfigAndSync,
-        Self::TaskbarHost,
-        Self::About,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::ModeAndSummon => "基本设置",
-            Self::Theme => "主题",
-            Self::TilesAndLayout => "磁贴",
-            Self::Motion => "动效",
-            Self::ListView => "列表视图",
-            Self::ConfigAndSync => "配置与同步",
-            Self::TaskbarHost => "任务栏托管",
-            Self::About => "关于",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.to_ascii_lowercase().as_str() {
-            "mode" | "general" | "常规" | "模式与呼出" | "基本设置" => {
-                Some(Self::ModeAndSummon)
-            }
-            "theme"
-            | "backdrop"
-            | "appearance"
-            | "appearance-background"
-            | "外观"
-            | "外观与背景"
-            | "背景与材质"
-            | "主题" => Some(Self::Theme),
-            "tiles" | "磁贴" | "磁贴与布局" => Some(Self::TilesAndLayout),
-            "motion" | "动效" | "动效与反馈" => Some(Self::Motion),
-            "list" | "list-view" | "列表视图" | "列表与数据" => Some(Self::ListView),
-            "config" | "sync" | "data" | "配置与同步" | "配置" | "同步" => {
-                Some(Self::ConfigAndSync)
-            }
-            "taskbar" | "taskbar-host" | "任务栏" | "任务栏托管" => Some(Self::TaskbarHost),
-            "about" | "关于" => Some(Self::About),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::ModeAndSummon => "mode",
-            Self::Theme => "theme",
-            Self::TilesAndLayout => "tiles",
-            Self::Motion => "motion",
-            Self::ListView => "list",
-            Self::ConfigAndSync => "config",
-            Self::TaskbarHost => "taskbar",
-            Self::About => "about",
-        }
-    }
-}
+pub use pages::SettingsPage;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DipRect {
@@ -162,8 +85,14 @@ pub enum SettingsControlId {
     Nav(SettingsPage),
     CornerSlider,
     PanelRadiusSlider,
+    LiquidRadiusSlider,
     TransparencySlider,
     RefractionSlider,
+    GlassDispersionSlider,
+    GlassBevelSlider,
+    GlassBlurSlider,
+    GlassGlareSlider,
+    TileLiquidGlassSwitch,
     BlurSlider,
     TintOpacitySlider,
     BrightnessSlider,
@@ -235,8 +164,13 @@ impl SettingsControlId {
                 | Self::BlurSlider
                 | Self::TintOpacitySlider
                 | Self::PanelRadiusSlider
+                | Self::LiquidRadiusSlider
                 | Self::TransparencySlider
                 | Self::RefractionSlider
+                | Self::GlassDispersionSlider
+                | Self::GlassBevelSlider
+                | Self::GlassBlurSlider
+                | Self::GlassGlareSlider
                 | Self::BrightnessSlider
                 | Self::TileScaleSlider
                 | Self::IconScaleSlider

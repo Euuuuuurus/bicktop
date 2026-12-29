@@ -23,6 +23,7 @@ impl<'a> Painter<'a> {
             tile_opacity,
             global_icon_scale,
             show_tile_labels,
+            tile_glass,
             ..
         } = visual;
         let effective_icon_scale = (global_icon_scale * tile.icon_scale_factor()).clamp(0.30, 3.0);
@@ -107,21 +108,41 @@ impl<'a> Painter<'a> {
         };
         let corner_radius = self.px(corner_radius_dip);
         if draw_surface {
-            self.round_rect(bounds, corner_radius, fill, fade(TEXT_PRIMARY, 0.0), 0.0);
-            self.draw_tile_hover_lighting(visual, corner_radius, outline_width, transform_scale)?;
-            self.round_rect(
-                bounds,
-                corner_radius,
-                fade(TEXT_PRIMARY, 0.0),
-                outline,
-                outline_width,
-            );
+            if tile_glass.enabled {
+                self.draw_liquid_glass_tile_surface(
+                    visual,
+                    base,
+                    corner_radius,
+                    outline,
+                    outline_width,
+                    transform_scale,
+                )?;
+            } else {
+                self.round_rect(bounds, corner_radius, fill, fade(TEXT_PRIMARY, 0.0), 0.0);
+                self.draw_tile_hover_lighting(
+                    visual,
+                    corner_radius,
+                    outline_width,
+                    transform_scale,
+                )?;
+                self.round_rect(
+                    bounds,
+                    corner_radius,
+                    fade(TEXT_PRIMARY, 0.0),
+                    outline,
+                    outline_width,
+                );
+            }
         }
         if !draw_content {
             return Ok(());
         }
         let title = tile.display_title();
-        let tile_ink = tile_text_color(base);
+        let tile_ink = if tile_glass.enabled {
+            TEXT_PRIMARY
+        } else {
+            tile_text_color(base)
+        };
         let _ = index;
         if tile.kind == TileSourceKind::TileFolder {
             let count = tile.folder_children.len();
@@ -250,16 +271,34 @@ impl<'a> Painter<'a> {
                 }
                 if show_tile_labels {
                     let inset = self.px(bicktop_core::tile_style::TILE_NAME_INSET_DIP);
+                    let label_rect = rect(
+                        bounds.left + inset,
+                        bounds.bottom - self.px(30.0),
+                        bounds.right - inset,
+                        bounds.bottom - inset,
+                    );
+                    if tile_glass.enabled {
+                        let sh = self.px(1.0).max(1.0);
+                        self.text_left(
+                            &title,
+                            TextSpec::ui(
+                                bicktop_core::tile_style::TILE_NAME_FONT_DIP,
+                                WEIGHT_NORMAL,
+                            ),
+                            fade(color(0, 0, 0), 0.55),
+                            rect(
+                                label_rect.left + sh,
+                                label_rect.top + sh,
+                                label_rect.right + sh,
+                                label_rect.bottom + sh,
+                            ),
+                        )?;
+                    }
                     self.text_left(
                         &title,
                         TextSpec::ui(bicktop_core::tile_style::TILE_NAME_FONT_DIP, WEIGHT_NORMAL),
                         tile_ink,
-                        rect(
-                            bounds.left + inset,
-                            bounds.bottom - self.px(30.0),
-                            bounds.right - inset,
-                            bounds.bottom - inset,
-                        ),
+                        label_rect,
                     )?;
                 }
                 Ok(())
@@ -303,16 +342,34 @@ impl<'a> Painter<'a> {
                 }
                 if show_tile_labels {
                     let inset = self.px(bicktop_core::tile_style::TILE_NAME_INSET_DIP);
+                    let label_rect = rect(
+                        bounds.left + inset,
+                        bounds.bottom - self.px(30.0),
+                        bounds.right - inset,
+                        bounds.bottom - inset,
+                    );
+                    if tile_glass.enabled {
+                        let sh = self.px(1.0).max(1.0);
+                        self.text_left(
+                            &title,
+                            TextSpec::ui(
+                                bicktop_core::tile_style::TILE_NAME_FONT_DIP,
+                                WEIGHT_NORMAL,
+                            ),
+                            fade(color(0, 0, 0), 0.55),
+                            rect(
+                                label_rect.left + sh,
+                                label_rect.top + sh,
+                                label_rect.right + sh,
+                                label_rect.bottom + sh,
+                            ),
+                        )?;
+                    }
                     self.text_left(
                         &title,
                         TextSpec::ui(bicktop_core::tile_style::TILE_NAME_FONT_DIP, WEIGHT_NORMAL),
                         tile_ink,
-                        rect(
-                            bounds.left + inset,
-                            bounds.bottom - self.px(30.0),
-                            bounds.right - inset,
-                            bounds.bottom - inset,
-                        ),
+                        label_rect,
                     )?;
                 }
                 Ok(())

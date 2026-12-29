@@ -40,6 +40,13 @@ impl<'a> Painter<'a> {
             hover_reveal_intensity: model.settings.hover_reveal_intensity,
             pointer_x: model.pointer_x,
             pointer_y: model.pointer_y,
+            tile_glass: super::liquid_tile::TileGlassParams {
+                enabled: model.settings.tile_liquid_glass,
+                dispersion: model.settings.glass_dispersion,
+                bevel_dip: model.settings.glass_bevel_dip,
+                glare_intensity: model.settings.glass_glare_intensity,
+                tint_rgb: model.settings.glass_tint_color.channels(),
+            },
         }
     }
 
@@ -105,10 +112,9 @@ impl<'a> Painter<'a> {
         transform_scale: f32,
     ) -> Result<(), String> {
         let intensity = visual.hover_reveal_intensity.clamp(0.0, 1.0);
-        if !visual.hovered || visual.hover_progress <= 0.001 || intensity <= 0.001 {
+        if intensity <= 0.001 || visual.pointer_x < -1000 || visual.pointer_y < -1000 {
             return Ok(());
         }
-        let progress = visual.hover_progress.clamp(0.0, 1.0) * intensity;
         let transform_scale = transform_scale.max(0.01);
         let center = Vector2::new(
             (visual.bounds.left + visual.bounds.right) * 0.5,
@@ -119,69 +125,104 @@ impl<'a> Painter<'a> {
             center.x + (pointer.x - center.x) / transform_scale,
             center.y + (pointer.y - center.y) / transform_scale,
         );
-        let spotlight_radius = (self.px(HOVER_SPOTLIGHT_RADIUS_DIP) / transform_scale).max(1.0);
-        // SAFETY: The radial brush belongs to the live render target and all
-        // values are finite physical-pixel coordinates.
-        unsafe {
-            self.hover_spotlight.SetCenter(local_center);
-            self.hover_spotlight
-                .SetGradientOriginOffset(Vector2::new(0.0, 0.0));
-            self.hover_spotlight.SetRadiusX(spotlight_radius);
-            self.hover_spotlight.SetRadiusY(spotlight_radius);
-            self.hover_spotlight
-                .SetOpacity(progress * HOVER_SPOTLIGHT_ALPHA * self.opacity.get().clamp(0.0, 1.0));
-        }
-        let rounded = D2D1_ROUNDED_RECT {
-            rect: visual.bounds,
-            radiusX: corner_radius.max(0.0),
-            radiusY: corner_radius.max(0.0),
-        };
-        // SAFETY: The stored factory belongs to the live target and the
-        // rounded rectangle contains finite layout coordinates.
-        let mask = unsafe { self.factory.CreateRoundedRectangleGeometry(&rounded) }
-            .map_err(|error| format!("创建磁贴悬停裁剪几何失败：{error}"))?;
-        let mask: ID2D1Geometry = mask
-            .cast()
-            .map_err(|error| format!("转换磁贴悬停裁剪几何失败：{error}"))?;
-        let mut parameters = D2D1_LAYER_PARAMETERS {
-            contentBounds: visual.bounds,
-            geometricMask: ManuallyDrop::new(Some(mask)),
-            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            maskTransform: Matrix3x2::identity(),
-            opacity: 1.0,
-            opacityBrush: ManuallyDrop::new(None),
-            layerOptions: D2D1_LAYER_OPTIONS_NONE,
-        };
-        // SAFETY: PushLayer and PopLayer are paired below around the entire
-        // drawing closure. The ManuallyDrop mask is released immediately
-        // after Direct2D has consumed the parameter structure.
-        unsafe {
-            self.target.PushLayer(&parameters, self.hover_layer);
-            ManuallyDrop::drop(&mut parameters.geometricMask);
-        }
-        // SAFETY: The spotlight brush and target are live, and this draw is
-        // clipped by the rounded mask pushed above.
-        unsafe {
-            self.target
-                .FillRectangle(&visual.bounds, self.hover_spotlight);
-        }
-        let inset = (outline_width * 0.5).max(self.px(0.5));
+        let nearest_x = pointer.x.clamp(visual.bounds.left, visual.bounds.right);
+        let nearest_y = pointer.y.clamp(visual.bounds.top, visual.bounds.bottom);
+        let dx = pointer.x - nearest_x;
+        let dy = pointer.y - nearest_y;
+        let dist_sq = dx * dx + dy * dy;
+        let reveal_border_radius = (self.px(130.0) / transform_scale).max(1.0);
+
+        let inset = (outline_width * 0.5).max(self.px(0.75));
         let highlight = rect(
             visual.bounds.left + inset,
             visual.bounds.top + inset,
             visual.bounds.right - inset,
             visual.bounds.bottom - inset,
         );
-        self.round_rect(
-            highlight,
-            (corner_radius - inset).max(0.0),
-            fade(TEXT_PRIMARY, 0.0),
-            fade(TEXT_PRIMARY, HOVER_EDGE_HIGHLIGHT_ALPHA * progress),
-            self.px(HOVER_EDGE_HIGHLIGHT_WIDTH_DIP).max(1.0),
-        );
-        // SAFETY: Balances the successful PushLayer above.
-        unsafe {
-            self.target.PopLayer();
+        let highlight_rounded = D2D1_ROUNDED_RECT {
+            rect: highlight,
+            radiusX: (corner_radius - inset).max(0.0),
+            radiusY: (corner_radius - inset).max(0.0),
+        };
+        let layer_alpha = self.opacity.get().clamp(0.0, 1.0);
+
+        // 1. Hovered tile interior spotlight + subtle full-perimeter frame.
+        if visual.hovered && visual.hover_progress > 0.001 {
+            let progress = visual.hover_progress.clamp(0.0, 1.0) * intensity;
+            let spotlight_radius = (self.px(135.0) / transform_scale).max(1.0);
+            unsafe {
+                self.hover_spotlight.SetCenter(local_center);
+                self.hover_spotlight
+                    .SetGradientOriginOffset(Vector2::new(0.0, 0.0));
+                self.hover_spotlight.SetRadiusX(spotlight_radius);
+                self.hover_spotlight.SetRadiusY(spotlight_radius);
+                self.hover_spotlight
+                    .SetOpacity((progress * 0.24 * layer_alpha).clamp(0.0, 1.0));
+            }
+            let rounded = D2D1_ROUNDED_RECT {
+                rect: visual.bounds,
+                radiusX: corner_radius.max(0.0),
+                radiusY: corner_radius.max(0.0),
+            };
+            let mask = unsafe { self.factory.CreateRoundedRectangleGeometry(&rounded) }
+                .map_err(|error| format!("创建磁贴悬停裁剪几何失败：{error}"))?;
+            let mask: ID2D1Geometry = mask
+                .cast()
+                .map_err(|error| format!("转换磁贴悬停裁剪几何失败：{error}"))?;
+            let mut parameters = D2D1_LAYER_PARAMETERS {
+                contentBounds: visual.bounds,
+                geometricMask: ManuallyDrop::new(Some(mask)),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                opacityBrush: ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            unsafe {
+                self.target.PushLayer(&parameters, self.hover_layer);
+                ManuallyDrop::drop(&mut parameters.geometricMask);
+                self.target
+                    .FillRectangle(&visual.bounds, self.hover_spotlight);
+            }
+            self.round_rect(
+                highlight,
+                (corner_radius - inset).max(0.0),
+                fade(TEXT_PRIMARY, 0.0),
+                fade(TEXT_PRIMARY, 0.30 * progress),
+                self.px(1.5).max(1.25),
+            );
+            unsafe {
+                self.target.PopLayer();
+            }
+        }
+
+        // 2. True Win10 Fluent Reveal radial border (hovered AND nearby tiles).
+        if dist_sq < reveal_border_radius * reveal_border_radius {
+            let border_opacity = if visual.hovered {
+                0.92 * visual.hover_progress.clamp(0.0, 1.0) * intensity * layer_alpha
+            } else {
+                0.82 * intensity * layer_alpha
+            };
+            let border_w = if visual.hovered {
+                self.px(1.75).max(1.5)
+            } else {
+                self.px(1.25).max(1.0)
+            };
+            unsafe {
+                self.hover_spotlight.SetCenter(local_center);
+                self.hover_spotlight
+                    .SetGradientOriginOffset(Vector2::new(0.0, 0.0));
+                self.hover_spotlight.SetRadiusX(reveal_border_radius);
+                self.hover_spotlight.SetRadiusY(reveal_border_radius);
+                self.hover_spotlight
+                    .SetOpacity(border_opacity.clamp(0.0, 1.0));
+                self.target.DrawRoundedRectangle(
+                    &highlight_rounded,
+                    self.hover_spotlight,
+                    border_w,
+                    None::<&windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle>,
+                );
+            }
         }
         Ok(())
     }

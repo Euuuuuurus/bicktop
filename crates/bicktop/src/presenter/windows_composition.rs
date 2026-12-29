@@ -22,6 +22,7 @@ use super::compositor_motion::{
     CompositorMotionParams, ShadowConfig, ShadowMaskSurface, configure_drop_shadow,
     start_root_animation, stop_root_animations,
 };
+use super::liquid_lens::BackdropMaterial;
 
 thread_local! {
     static DISPATCHER: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) };
@@ -56,7 +57,6 @@ pub(super) struct WindowsCompositionSurface {
     shadow_config: Cell<Option<ShadowConfig>>,
     backdrop: SpriteVisual,
     content: SpriteVisual,
-    lens: RefCell<Option<super::liquid_lens::LensDisplacementSurface>>,
     pub(super) swap_chain: IDXGISwapChain1,
     hwnd: HWND,
     downlevel_acrylic: bool,
@@ -64,9 +64,9 @@ pub(super) struct WindowsCompositionSurface {
     height: u32,
     base_offset: Cell<(f32, f32)>,
     live_backdrop: Cell<bool>,
+    backdrop_hidden_for_gpu_liquid: Cell<bool>,
     compositor_animating: Cell<bool>,
-    blur_sigma: Cell<f32>,
-    refraction_strength: Cell<f32>,
+    last_blur_sigma: Cell<f32>,
     corner_radius_px: Cell<f32>,
     last_motion: Cell<(f32, f32, f32)>,
 }
@@ -79,11 +79,10 @@ impl WindowsCompositionSurface {
         swap_chain: IDXGISwapChain1,
         width: u32,
         height: u32,
-        material: Option<(f32, f32, f32)>,
+        material: Option<&BackdropMaterial>,
     ) -> Result<Self> {
         let dispatcher = current_thread_dispatcher()?;
         let wants_backdrop = material.is_some();
-        let (sigma, refraction, corner_radius_px) = material.unwrap_or((0.0, 0.0, 0.0));
         let force_downlevel = std::env::var_os("BICKTOP_FORCE_DOWNLEVEL_BACKDROP").is_some();
         let host_backdrop_enabled = if !wants_backdrop || force_downlevel {
             false
@@ -113,19 +112,6 @@ impl WindowsCompositionSurface {
             x: width.max(1) as f32,
             y: height.max(1) as f32,
         };
-        let lens = if wants_backdrop && refraction > 0.001 {
-            super::liquid_lens::LensDisplacementSurface::create(
-                &compositor,
-                d3d_device,
-                d3d_context,
-                width,
-                height,
-                corner_radius_px,
-            )
-            .ok()
-        } else {
-            None
-        };
         let root = compositor.CreateContainerVisual()?;
         root.SetSize(panel_size)?;
         let shadow_visual = compositor.CreateSpriteVisual()?;
@@ -138,15 +124,12 @@ impl WindowsCompositionSurface {
         let backdrop = compositor.CreateSpriteVisual()?;
         backdrop.SetSize(panel_size)?;
         backdrop.SetIsVisible(wants_backdrop)?;
-        if wants_backdrop {
-            let disp_brush = lens.as_ref().map(|l| &l.brush);
-            backdrop.SetBrush(&backdrop_material_brush(
-                &compositor,
-                sigma,
-                refraction,
-                disp_brush,
-            )?)?;
-        }
+        let initial_sigma = if let Some(mat) = material {
+            backdrop.SetBrush(&backdrop_material_brush(&compositor, mat.blur_sigma)?)?;
+            mat.blur_sigma
+        } else {
+            -1.0
+        };
         let content = compositor.CreateSpriteVisual()?;
         content.SetSize(panel_size)?;
         content.SetBrush(&content_brush)?;
@@ -170,7 +153,6 @@ impl WindowsCompositionSurface {
             shadow_config: Cell::new(None),
             backdrop,
             content,
-            lens: RefCell::new(lens),
             swap_chain,
             hwnd,
             downlevel_acrylic: wants_backdrop && !host_backdrop_enabled,
@@ -178,14 +160,14 @@ impl WindowsCompositionSurface {
             height,
             base_offset: Cell::new((0.0, 0.0)),
             live_backdrop: Cell::new(wants_backdrop),
+            backdrop_hidden_for_gpu_liquid: Cell::new(false),
             compositor_animating: Cell::new(false),
-            blur_sigma: Cell::new(sigma),
-            refraction_strength: Cell::new(refraction),
+            last_blur_sigma: Cell::new(initial_sigma),
             corner_radius_px: Cell::new(-1.0),
             last_motion: Cell::new((0.0, 1.0, 1.0)),
         };
-        if wants_backdrop {
-            surface.set_corner_radius(corner_radius_px);
+        if let Some(mat) = material {
+            surface.set_corner_radius(mat.corner_radius_px);
         }
         Ok(surface)
     }
@@ -214,23 +196,33 @@ impl WindowsCompositionSurface {
         }
     }
 
-    pub(super) fn set_backdrop_mode(&self, material: Option<(f32, f32, f32)>) {
+    pub(super) fn set_backdrop_hidden_for_gpu_liquid(&self, hidden: bool) {
+        if self.backdrop_hidden_for_gpu_liquid.replace(hidden) != hidden {
+            let _ = self
+                .backdrop
+                .SetIsVisible(self.live_backdrop.get() && !hidden);
+        }
+    }
+
+    pub(super) fn set_backdrop_mode(&self, material: Option<&BackdropMaterial>) {
         match material {
             None => {
                 if self.live_backdrop.replace(false) {
                     let _ = self.backdrop.SetIsVisible(false);
                     let _ = self.backdrop.SetBrush(None);
-                    *self.lens.borrow_mut() = None;
+                    self.backdrop_hidden_for_gpu_liquid.set(false);
+                    self.last_blur_sigma.set(-1.0);
                 }
             }
-            Some((sigma, refraction, corner_radius_px)) => {
+            Some(mat) => {
                 let was_live = self.live_backdrop.replace(true);
-                let _ = self.backdrop.SetIsVisible(true);
+                let visible = !self.backdrop_hidden_for_gpu_liquid.get();
+                let _ = self.backdrop.SetIsVisible(visible);
                 if !was_live {
-                    self.blur_sigma.set(-1.0);
+                    self.last_blur_sigma.set(-1.0);
                     self.corner_radius_px.set(-1.0);
                 }
-                self.set_material(sigma, refraction, corner_radius_px);
+                self.set_material(mat);
             }
         }
     }
@@ -318,51 +310,18 @@ impl WindowsCompositionSurface {
         self.last_motion.set((offset_y, scale, opacity));
     }
 
-    pub(super) fn set_material(&self, sigma: f32, refraction: f32, corner_radius_px: f32) {
-        let prev_radius = self.corner_radius_px.get();
-        self.set_corner_radius(corner_radius_px);
-        let radius_changed = (prev_radius - self.corner_radius_px.get()).abs() > 0.25;
-        let wants_lens = refraction > 0.001;
-        let needs_lens_rebuild = wants_lens && {
-            let guard = self.lens.borrow();
-            guard.as_ref().is_none_or(|l| {
-                l.width != self.width
-                    || l.height != self.height
-                    || (l.corner_radius_px - corner_radius_px).abs() > 0.5
-            })
-        };
-        if !radius_changed
-            && !needs_lens_rebuild
-            && (self.blur_sigma.get() - sigma).abs() <= f32::EPSILON
-            && (self.refraction_strength.get() - refraction).abs() <= f32::EPSILON
-        {
+    pub(super) fn set_material(&self, material: &BackdropMaterial) {
+        self.set_corner_radius(material.corner_radius_px);
+        let sigma = material.blur_sigma.max(0.0);
+        if (self.last_blur_sigma.get() - sigma).abs() <= f32::EPSILON {
             return;
         }
-        if wants_lens {
-            if needs_lens_rebuild {
-                let rebuilt = super::liquid_lens::LensDisplacementSurface::create(
-                    &self.compositor,
-                    &self.d3d_device,
-                    &self.d3d_context,
-                    self.width,
-                    self.height,
-                    corner_radius_px,
-                )
-                .ok();
-                *self.lens.borrow_mut() = rebuilt;
-            }
-        } else {
-            *self.lens.borrow_mut() = None;
-        }
-        let guard = self.lens.borrow();
-        let disp_brush = guard.as_ref().map(|l| &l.brush);
-        match backdrop_material_brush(&self.compositor, sigma, refraction, disp_brush) {
+        match backdrop_material_brush(&self.compositor, sigma) {
             Ok(brush) => {
                 if self.backdrop.SetBrush(&brush).is_err() {
                     crate::logging::event("backdrop.blur.update.failed", &[]);
                 } else {
-                    self.blur_sigma.set(sigma);
-                    self.refraction_strength.set(refraction);
+                    self.last_blur_sigma.set(sigma);
                 }
             }
             Err(_) => {
@@ -420,28 +379,6 @@ impl WindowsCompositionSurface {
             let radius = self.corner_radius_px.get().max(0.0);
             self.corner_radius_px.set(-1.0);
             self.set_corner_radius(radius);
-            let refraction = self.refraction_strength.get();
-            if refraction > 0.001 {
-                let rebuilt = super::liquid_lens::LensDisplacementSurface::create(
-                    &self.compositor,
-                    &self.d3d_device,
-                    &self.d3d_context,
-                    self.width,
-                    self.height,
-                    radius,
-                )
-                .ok();
-                *self.lens.borrow_mut() = rebuilt;
-                let guard = self.lens.borrow();
-                if let Ok(brush) = backdrop_material_brush(
-                    &self.compositor,
-                    self.blur_sigma.get(),
-                    refraction,
-                    guard.as_ref().map(|l| &l.brush),
-                ) {
-                    let _ = self.backdrop.SetBrush(&brush);
-                }
-            }
         }
         let prev_shadow = self.shadow_config.get();
         if prev_shadow.is_some() {
