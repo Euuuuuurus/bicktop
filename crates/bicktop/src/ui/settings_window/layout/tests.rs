@@ -285,3 +285,27 @@ fn slider_inline_numeric_parse_clamp_reset_and_nudge_work() {
     ));
     assert_eq!(settings.tile_gap_dip, bicktop_core::DEFAULT_TILE_GAP_DIP);
 }
+
+#[test]
+fn liquid_tile_glass_pages_have_unique_control_ids() {
+    let settings = Settings {
+        run_mode: RunMode::Start,
+        background_effect: BackgroundEffect::Liquid,
+        tile_liquid_glass: true,
+        start_fullscreen: false,
+        ..Settings::default()
+    };
+    for page in SettingsPage::ALL {
+        let layout = SettingsLayout::new_with_state(page, 1280, 900, 1.0, 0.0, &settings, "", 0);
+        assert_no_overlap(&layout);
+        for (i, control) in layout.controls.iter().enumerate() {
+            for other in layout.controls.iter().skip(i + 1) {
+                assert_ne!(
+                    control.id, other.id,
+                    "duplicate control {:?} on page {:?}",
+                    control.id, page
+                );
+            }
+        }
+    }
+}

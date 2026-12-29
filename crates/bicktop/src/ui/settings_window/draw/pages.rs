@@ -409,6 +409,7 @@ fn draw_tiles(
         settings,
         accent_rgb,
         collapsed_sections,
+        false,
         hovered,
         pressed,
         editing,

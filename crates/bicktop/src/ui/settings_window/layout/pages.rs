@@ -188,7 +188,7 @@ pub(super) fn build_theme(builder: &mut LayoutBuilder, settings: &Settings) {
                 builder.swatch_grid(true, SETTINGS_TINT_COLOR_PRESETS.len());
                 builder.sub_gap();
             }
-            build_tile_glass_section(builder, settings);
+            build_tile_glass_section(builder, settings, true);
         }
     }
     builder.end_group();
@@ -202,7 +202,11 @@ pub(super) fn build_theme(builder: &mut LayoutBuilder, settings: &Settings) {
     }
 }
 
-fn build_tile_glass_section(builder: &mut LayoutBuilder, settings: &Settings) {
+fn build_tile_glass_section(
+    builder: &mut LayoutBuilder,
+    settings: &Settings,
+    include_corner: bool,
+) {
     if builder.collapsible_section(SettingsSectionId::LiquidTileOptics) {
         builder.switch_row(
             SettingsControlId::TileLiquidGlassSwitch,
@@ -210,7 +214,9 @@ fn build_tile_glass_section(builder: &mut LayoutBuilder, settings: &Settings) {
             Some("为磁贴启用独立光学折射、色散边缘与菲涅尔高光"),
         );
         if settings.tile_liquid_glass {
-            builder.slider_row(SettingsControlId::CornerSlider, "磁贴圆角");
+            if include_corner {
+                builder.slider_row(SettingsControlId::CornerSlider, "磁贴圆角");
+            }
             builder.slider_row(SettingsControlId::TileGlassBevelSlider, "磁贴折射厚度");
             builder.slider_row(SettingsControlId::TileGlassRefractionSlider, "磁贴折射系数");
             builder.slider_row(SettingsControlId::TileGlassDispersionSlider, "磁贴色散增益");
@@ -254,7 +260,7 @@ pub(super) fn build_tiles(builder: &mut LayoutBuilder, settings: &Settings) {
     );
     builder.end_group();
 
-    build_tile_glass_section(builder, settings);
+    build_tile_glass_section(builder, settings, false);
 
     builder.default_size_block();
     builder.end_group();

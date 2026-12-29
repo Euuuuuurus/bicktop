@@ -175,6 +175,7 @@ pub(super) fn draw_liquid_theme_sections(
         settings,
         accent_rgb,
         collapsed_sections,
+        true,
         hovered,
         pressed,
         editing,
@@ -189,6 +190,7 @@ pub(super) fn draw_tile_glass_section(
     settings: &Settings,
     accent_rgb: [u8; 3],
     collapsed_sections: u32,
+    draw_corner: bool,
     hovered: Option<SettingsControlId>,
     pressed: Option<SettingsControlId>,
     editing: Option<(SettingsControlId, &str)>,
@@ -217,19 +219,21 @@ pub(super) fn draw_tile_glass_section(
     if !settings.tile_liquid_glass {
         return;
     }
-    draw_slider(
-        draw,
-        text,
-        layout,
-        SettingsControlId::CornerSlider,
-        settings.tile_corner_radius_dip,
-        TILE_CORNER_RADIUS_LIMITS,
-        &format!("{} px", settings.tile_corner_radius_dip.round() as i32),
-        hovered,
-        pressed,
-        accent_rgb,
-        editing,
-    );
+    if draw_corner {
+        draw_slider(
+            draw,
+            text,
+            layout,
+            SettingsControlId::CornerSlider,
+            settings.tile_corner_radius_dip,
+            TILE_CORNER_RADIUS_LIMITS,
+            &format!("{} px", settings.tile_corner_radius_dip.round() as i32),
+            hovered,
+            pressed,
+            accent_rgb,
+            editing,
+        );
+    }
     draw_slider(
         draw,
         text,
