@@ -1087,6 +1087,37 @@ pub fn resolve_free_drag_target(
     scroll_dip: f32,
     tile_gap_dip: f32,
 ) -> Option<DragTarget> {
+    resolve_free_drag_target_with_options(
+        board,
+        layout,
+        source_index,
+        pointer_x_dip,
+        pointer_y_dip,
+        tile_origin_x_dip,
+        tile_origin_y_dip,
+        scroll_dip,
+        tile_gap_dip,
+        true,
+    )
+}
+
+/// Resolve a drag into a grid-snapped free cell inside a group column.
+/// When `allow_folder_create` is false, hovering a regular tile resolves to a
+/// grid slot instead of merging into a new folder.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn resolve_free_drag_target_with_options(
+    board: &TileBoard,
+    layout: &GroupedLayout,
+    source_index: usize,
+    pointer_x_dip: f32,
+    pointer_y_dip: f32,
+    tile_origin_x_dip: f32,
+    tile_origin_y_dip: f32,
+    scroll_dip: f32,
+    tile_gap_dip: f32,
+    allow_folder_create: bool,
+) -> Option<DragTarget> {
     if !pointer_x_dip.is_finite()
         || !pointer_y_dip.is_finite()
         || !tile_origin_x_dip.is_finite()
@@ -1105,13 +1136,15 @@ pub fn resolve_free_drag_target(
                 && placement_contains(placement.rect, pointer_x_dip, local_pointer_y)
         })
     {
+        let target_tile = board.tiles.get(placement.tile_index)?;
+        let can_merge = allow_folder_create
+            || target_tile.kind == crate::tile_board::TileSourceKind::TileFolder;
         let r = placement.rect;
         let in_merge_zone = pointer_x_dip >= r.x + r.width * 0.25
             && pointer_x_dip <= r.x + r.width * 0.75
             && local_pointer_y >= r.y + r.height * 0.25
             && local_pointer_y <= r.y + r.height * 0.75;
-        if in_merge_zone {
-            let target_tile = board.tiles.get(placement.tile_index)?;
+        if can_merge && in_merge_zone {
             return Some(DragTarget {
                 group_id: target_tile.group.clone(),
                 target_index: Some(placement.tile_index),
@@ -1204,6 +1237,20 @@ pub fn apply_drag_target_in_grid(
     columns: u16,
     tile_gap_dip: f32,
 ) -> bool {
+    apply_drag_target_in_grid_with_avoidance(board, source, target, columns, tile_gap_dip, true)
+}
+
+/// Apply a drag target with configurable sibling avoidance.
+/// When `avoid_others` is false, dropping onto any occupied cell returns
+/// `false` without modifying `board`, leaving sibling tiles untouched.
+pub fn apply_drag_target_in_grid_with_avoidance(
+    board: &mut TileBoard,
+    source: usize,
+    target: &DragTarget,
+    columns: u16,
+    tile_gap_dip: f32,
+    avoid_others: bool,
+) -> bool {
     let columns = sanitize_columns(columns);
     let Some(source_tile) = board.tiles.get(source).cloned() else {
         return false;
@@ -1230,10 +1277,6 @@ pub fn apply_drag_target_in_grid(
         if target.group_id.is_empty() || !group_exists(board, &target.group_id) {
             return false;
         }
-        board.materialize_group_positions(&old_group, columns, tile_gap_dip);
-        if target.group_id != old_group {
-            board.materialize_group_positions(&target.group_id, columns, tile_gap_dip);
-        }
         let (raw_w, raw_h) = board.tiles[source].size.footprint();
         let col_span = raw_w.min(columns).max(1);
         let row_span = raw_h.max(1);
@@ -1243,6 +1286,42 @@ pub fn apply_drag_target_in_grid(
         let old_row = board.tiles[source].grid_row;
         if old_group == target.group_id && old_col == Some(dest_col) && old_row == Some(dest_row) {
             return false;
+        }
+        if !avoid_others {
+            let mut probe = board.clone();
+            probe.materialize_group_positions(&target.group_id, columns, tile_gap_dip);
+            let dest_rect = (dest_col, dest_row, col_span, row_span);
+            let blocked = probe.tiles.iter().enumerate().any(|(idx, tile)| {
+                if idx == source || tile.group != target.group_id {
+                    return false;
+                }
+                let Some((c, r)) = tile.grid_col.zip(tile.grid_row) else {
+                    return false;
+                };
+                let (tw, th) = tile.size.footprint();
+                let w = tw.min(columns).max(1);
+                let h = th.max(1);
+                rects_intersect_cells(
+                    dest_rect,
+                    (c.min(columns.saturating_sub(w)), r.min(MAX_GRID_ROW), w, h),
+                )
+            });
+            if blocked {
+                return false;
+            }
+            board.materialize_group_positions(&old_group, columns, tile_gap_dip);
+            if target.group_id != old_group {
+                board.materialize_group_positions(&target.group_id, columns, tile_gap_dip);
+            }
+            board.tiles[source].group = target.group_id.clone();
+            board.tiles[source].grid_col = Some(dest_col);
+            board.tiles[source].grid_row = Some(dest_row);
+            remove_empty_group(board, &old_group);
+            return true;
+        }
+        board.materialize_group_positions(&old_group, columns, tile_gap_dip);
+        if target.group_id != old_group {
+            board.materialize_group_positions(&target.group_id, columns, tile_gap_dip);
         }
         board.tiles[source].group = target.group_id.clone();
         board.tiles[source].grid_col = Some(dest_col);
@@ -2652,5 +2731,84 @@ mod tests {
         .expect("lower target");
         assert!(!upper.after, "upper half of tall group must insert before");
         assert!(lower.after, "lower half of tall group must insert after");
+    }
+
+    #[test]
+    fn drag_without_avoidance_blocks_occupied_slot_and_allows_empty_slot() {
+        let mut a = Tile::new(
+            TileSourceKind::File,
+            "C:\\a.txt",
+            TileSize::Medium,
+            DESKTOP_GROUP_ID,
+        );
+        a.grid_col = Some(0);
+        a.grid_row = Some(0);
+        let mut b = Tile::new(
+            TileSourceKind::File,
+            "C:\\b.txt",
+            TileSize::Medium,
+            DESKTOP_GROUP_ID,
+        );
+        b.grid_col = Some(2);
+        b.grid_row = Some(0);
+        let board = TileBoard {
+            groups: vec![TileGroup {
+                id: DESKTOP_GROUP_ID.to_owned(),
+                title: "桌面".to_owned(),
+                collapsed: false,
+            }],
+            tiles: vec![a, b],
+            ..TileBoard::default()
+        };
+
+        let occupied = DragTarget {
+            group_id: DESKTOP_GROUP_ID.to_owned(),
+            target_index: None,
+            after: false,
+            merge_into_folder: false,
+            grid_slot: Some((2, 0)),
+        };
+        let mut blocked_board = board.clone();
+        assert!(!apply_drag_target_in_grid_with_avoidance(
+            &mut blocked_board,
+            0,
+            &occupied,
+            6,
+            4.0,
+            false
+        ));
+        assert_eq!(blocked_board.tiles[0].grid_col, Some(0));
+        assert_eq!(blocked_board.tiles[1].grid_col, Some(2));
+
+        let empty = DragTarget {
+            group_id: DESKTOP_GROUP_ID.to_owned(),
+            target_index: None,
+            after: false,
+            merge_into_folder: false,
+            grid_slot: Some((4, 0)),
+        };
+        let mut free_board = board.clone();
+        assert!(apply_drag_target_in_grid_with_avoidance(
+            &mut free_board,
+            0,
+            &empty,
+            6,
+            4.0,
+            false
+        ));
+        assert_eq!(free_board.tiles[0].grid_col, Some(4));
+        assert_eq!(free_board.tiles[1].grid_col, Some(2));
+
+        let mut avoid_board = board;
+        assert!(apply_drag_target_in_grid_with_avoidance(
+            &mut avoid_board,
+            0,
+            &occupied,
+            6,
+            4.0,
+            true
+        ));
+        assert_eq!(avoid_board.tiles[0].grid_col, Some(2));
+        assert_eq!(avoid_board.tiles[1].grid_col, Some(0));
     }
 }

@@ -67,6 +67,7 @@ const TIMER_TILES: usize = 4;
 const TIMER_SPARSE: usize = 5;
 const TIMER_SETTINGS_WATCH: usize = 6;
 const TIMER_COMPOSITOR_GUARD: usize = 8;
+const TIMER_LIQUID_LIVE: usize = 9;
 const ANIMATION_FRAME_MS: u32 = 8;
 const MIN_TIMER_INTERVAL_MS: u32 = 1;
 const MAX_TIMER_INTERVAL_MS: u32 = 60_000;
@@ -280,6 +281,20 @@ unsafe extern "system" fn window_proc(
             on_compositor_motion_completed(hwnd, app, None);
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_LIQUID_LIVE => {
+            if !is_live_liquid_glass_active(app) || app.needs_continuous_frames() {
+                set_liquid_live_timer(hwnd, false);
+                return LRESULT(0);
+            }
+            if app
+                .window_presenter
+                .as_ref()
+                .is_some_and(Presenter::poll_live_liquid_desktop_changed)
+            {
+                render_current_frame(hwnd, app);
+            }
+            LRESULT(0)
+        }
         WM_APP_COMPOSITOR_DONE => {
             on_compositor_motion_completed(hwnd, app, Some(wparam.0));
             LRESULT(0)
@@ -288,6 +303,13 @@ unsafe extern "system" fn window_proc(
             let _ = app.advance_animation_at(Instant::now());
             consume_start_hide_request(hwnd, app);
             finish_start_exit_if_ready(hwnd, app);
+            if !app.bottom_mode
+                && app.run_mode == bicktop_core::RunMode::Start
+                && !crate::start_mode::is_visible()
+            {
+                sync_animation_timers(hwnd, app);
+                return LRESULT(0);
+            }
             REDRAW_PENDING.store(false, std::sync::atomic::Ordering::Release);
             render_animation_frame(hwnd, app);
             LRESULT(0)

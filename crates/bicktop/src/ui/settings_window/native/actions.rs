@@ -127,6 +127,30 @@ impl SettingsWindowState {
                 let (lo, hi) = bicktop_core::GLASS_GLARE_INTENSITY_LIMITS;
                 self.settings.glass_glare_intensity = window::lerp_limits(lo, hi, fraction);
             }
+            SettingsControlId::TileGlassRefractionSlider => {
+                let (lo, hi) = bicktop_core::TILE_GLASS_REFRACTION_LIMITS;
+                self.settings.tile_glass_refraction = window::lerp_limits(lo, hi, fraction);
+            }
+            SettingsControlId::TileGlassDispersionSlider => {
+                let (lo, hi) = bicktop_core::TILE_GLASS_DISPERSION_LIMITS;
+                self.settings.tile_glass_dispersion = window::lerp_limits(lo, hi, fraction);
+            }
+            SettingsControlId::TileGlassBevelSlider => {
+                let (lo, hi) = bicktop_core::TILE_GLASS_BEVEL_DIP_LIMITS;
+                self.settings.tile_glass_bevel_dip = window::lerp_limits(lo, hi, fraction).round();
+            }
+            SettingsControlId::TileGlassBlurSlider => {
+                let (lo, hi) = bicktop_core::TILE_GLASS_BLUR_SIGMA_LIMITS;
+                self.settings.tile_glass_blur_sigma = window::lerp_limits(lo, hi, fraction).round();
+            }
+            SettingsControlId::TileGlassGlareSlider => {
+                let (lo, hi) = bicktop_core::TILE_GLASS_GLARE_INTENSITY_LIMITS;
+                self.settings.tile_glass_glare_intensity = window::lerp_limits(lo, hi, fraction);
+            }
+            SettingsControlId::TileGlassTintOpacitySlider => {
+                let (lo, hi) = bicktop_core::TILE_GLASS_TINT_OPACITY_LIMITS;
+                self.settings.tile_glass_tint_opacity = window::lerp_limits(lo, hi, fraction);
+            }
             SettingsControlId::TileScaleSlider => {
                 self.settings.tile_scale =
                     window::lerp_limits(TILE_SCALE_LIMITS.0, TILE_SCALE_LIMITS.1, fraction);
@@ -200,12 +224,19 @@ impl SettingsWindowState {
             SettingsControlId::SearchResult(index) => {
                 let target = search_settings(&self.search_query)
                     .get(index)
-                    .map(|item| item.page);
-                if let Some(page) = target {
+                    .map(|item| (item.page, item.title));
+                if let Some((page, title)) = target {
+                    if title.contains("液态玻璃") {
+                        self.collapsed_sections = 0;
+                    }
                     self.search_query.clear();
                     self.search_focused = false;
                     self.set_page(page);
                 }
+            }
+            SettingsControlId::SectionToggle(section) => {
+                self.collapsed_sections ^= section.bit();
+                self.clamp_scroll();
             }
             SettingsControlId::Nav(page) => {
                 self.search_query.clear();
@@ -223,6 +254,11 @@ impl SettingsWindowState {
             }
             SettingsControlId::TileLiquidGlassSwitch => {
                 self.settings.tile_liquid_glass = !self.settings.tile_liquid_glass;
+                self.clamp_scroll();
+                self.save_and_notify();
+            }
+            SettingsControlId::TileDragAvoidanceSwitch => {
+                self.settings.tile_drag_avoidance = !self.settings.tile_drag_avoidance;
                 self.save_and_notify();
             }
             SettingsControlId::ShowTileLabelsSwitch => {

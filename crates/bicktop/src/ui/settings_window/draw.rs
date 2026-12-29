@@ -44,6 +44,7 @@ pub struct SettingsRenderState<'a> {
     pub search_query: &'a str,
     pub search_focused: bool,
     pub editing_slider: Option<(SettingsControlId, &'a str)>,
+    pub collapsed_sections: u32,
 }
 
 impl<'a> Drawing<'a> {
@@ -184,7 +185,7 @@ pub fn render_settings_frame(
         return Err("设置窗口尺寸无效".to_owned());
     }
     let scale = scale.max(0.5);
-    let layout = SettingsLayout::new_with_search(
+    let layout = SettingsLayout::new_with_state(
         page,
         width,
         height,
@@ -192,6 +193,7 @@ pub fn render_settings_frame(
         state.scroll_dip,
         settings,
         state.search_query,
+        state.collapsed_sections,
     );
     let _com = ComGuard::new();
     let surface = RenderSurface::new(width, height)?;
@@ -251,6 +253,7 @@ pub fn render_settings_frame(
             &layout,
             settings,
             accent_rgb,
+            state.collapsed_sections,
             state.hovered,
             state.pressed,
             state.editing_slider,
@@ -497,6 +500,7 @@ fn draw_page_icon(draw: &Drawing<'_>, page: SettingsPage, x: f32, y: f32, color:
     }
 }
 
+mod liquid_glass;
 mod pages;
 mod pages_extra;
 use pages::draw_controls;

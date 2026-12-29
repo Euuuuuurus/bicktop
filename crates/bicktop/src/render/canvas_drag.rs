@@ -42,9 +42,11 @@ impl<'a> Painter<'a> {
             pointer_y: model.pointer_y,
             tile_glass: super::liquid_tile::TileGlassParams {
                 enabled: model.settings.tile_liquid_glass,
-                dispersion: model.settings.glass_dispersion,
-                bevel_dip: model.settings.glass_bevel_dip,
-                glare_intensity: model.settings.glass_glare_intensity,
+                refraction: model.settings.tile_glass_refraction,
+                dispersion: model.settings.tile_glass_dispersion,
+                bevel_dip: model.settings.tile_glass_bevel_dip,
+                glare_intensity: model.settings.tile_glass_glare_intensity,
+                tint_opacity: model.settings.tile_glass_tint_opacity,
                 tint_rgb: model.settings.glass_tint_color.channels(),
             },
         }

@@ -91,8 +91,13 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::TilesAndLayout,
     },
     SettingsSearchItem {
-        title: "磁贴液态玻璃效果",
-        keywords: "tile liquid glass 磁贴 液态玻璃 折射 色散 高光",
+        title: "拖动时磁贴避让（关闭则重叠弹回原处）",
+        keywords: "drag avoid collision swap 拖动 避让 碰撞 交换 重叠 弹回",
+        page: SettingsPage::TilesAndLayout,
+    },
+    SettingsSearchItem {
+        title: "磁贴液态玻璃效果与独立光学参数",
+        keywords: "tile liquid glass refraction dispersion bevel blur glare 磁贴 液态玻璃 折射 色散 高光 模糊 色调",
         page: SettingsPage::TilesAndLayout,
     },
     SettingsSearchItem {
@@ -217,6 +222,27 @@ pub fn slider_edit_seed(settings: &Settings, id: SettingsControlId) -> String {
             format!("{}", settings.glass_blur_sigma.round() as i32)
         }
         SettingsControlId::GlassGlareSlider => format!("{:.2}", settings.glass_glare_intensity),
+        SettingsControlId::TileGlassRefractionSlider => {
+            format!("{:.2}", settings.tile_glass_refraction)
+        }
+        SettingsControlId::TileGlassDispersionSlider => {
+            format!("{:.2}", settings.tile_glass_dispersion)
+        }
+        SettingsControlId::TileGlassBevelSlider => {
+            format!("{}", settings.tile_glass_bevel_dip.round() as i32)
+        }
+        SettingsControlId::TileGlassBlurSlider => {
+            format!("{}", settings.tile_glass_blur_sigma.round() as i32)
+        }
+        SettingsControlId::TileGlassGlareSlider => {
+            format!("{:.2}", settings.tile_glass_glare_intensity)
+        }
+        SettingsControlId::TileGlassTintOpacitySlider => {
+            format!(
+                "{}",
+                (settings.tile_glass_tint_opacity * 100.0).round() as i32
+            )
+        }
         SettingsControlId::BrightnessSlider => {
             format!(
                 "{}",
@@ -318,6 +344,31 @@ pub fn apply_slider_numeric_text(
             let (lo, hi) = bicktop_core::GLASS_GLARE_INTENSITY_LIMITS;
             settings.glass_glare_intensity = val.clamp(lo, hi);
         }
+        SettingsControlId::TileGlassRefractionSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_REFRACTION_LIMITS;
+            settings.tile_glass_refraction = val.clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassDispersionSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_DISPERSION_LIMITS;
+            settings.tile_glass_dispersion = val.clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassBevelSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_BEVEL_DIP_LIMITS;
+            settings.tile_glass_bevel_dip = val.clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassBlurSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_BLUR_SIGMA_LIMITS;
+            settings.tile_glass_blur_sigma = val.clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassGlareSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_GLARE_INTENSITY_LIMITS;
+            settings.tile_glass_glare_intensity = val.clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassTintOpacitySlider => {
+            let frac = if val > 1.0 { val / 100.0 } else { val };
+            let (lo, hi) = bicktop_core::TILE_GLASS_TINT_OPACITY_LIMITS;
+            settings.tile_glass_tint_opacity = frac.clamp(lo, hi);
+        }
         SettingsControlId::BrightnessSlider => {
             let frac = if val > 1.0 { val / 100.0 } else { val.abs() };
             settings.wallpaper_brightness = -frac.clamp(0.0, 1.0);
@@ -401,6 +452,24 @@ pub fn reset_slider_to_default(settings: &mut Settings, id: SettingsControlId) -
         }
         SettingsControlId::GlassGlareSlider => {
             settings.glass_glare_intensity = bicktop_core::DEFAULT_GLASS_GLARE_INTENSITY;
+        }
+        SettingsControlId::TileGlassRefractionSlider => {
+            settings.tile_glass_refraction = bicktop_core::DEFAULT_TILE_GLASS_REFRACTION;
+        }
+        SettingsControlId::TileGlassDispersionSlider => {
+            settings.tile_glass_dispersion = bicktop_core::DEFAULT_TILE_GLASS_DISPERSION;
+        }
+        SettingsControlId::TileGlassBevelSlider => {
+            settings.tile_glass_bevel_dip = bicktop_core::DEFAULT_TILE_GLASS_BEVEL_DIP;
+        }
+        SettingsControlId::TileGlassBlurSlider => {
+            settings.tile_glass_blur_sigma = bicktop_core::DEFAULT_TILE_GLASS_BLUR_SIGMA;
+        }
+        SettingsControlId::TileGlassGlareSlider => {
+            settings.tile_glass_glare_intensity = bicktop_core::DEFAULT_TILE_GLASS_GLARE_INTENSITY;
+        }
+        SettingsControlId::TileGlassTintOpacitySlider => {
+            settings.tile_glass_tint_opacity = bicktop_core::DEFAULT_TILE_GLASS_TINT_OPACITY;
         }
         SettingsControlId::BrightnessSlider => {
             settings.wallpaper_brightness = DEFAULT_WALLPAPER_BRIGHTNESS;
@@ -489,6 +558,36 @@ pub fn nudge_slider(settings: &mut Settings, id: SettingsControlId, steps: f32) 
             let (lo, hi) = bicktop_core::GLASS_GLARE_INTENSITY_LIMITS;
             settings.glass_glare_intensity =
                 (settings.glass_glare_intensity + steps * 0.1).clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassRefractionSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_REFRACTION_LIMITS;
+            settings.tile_glass_refraction =
+                (settings.tile_glass_refraction + steps * 0.1).clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassDispersionSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_DISPERSION_LIMITS;
+            settings.tile_glass_dispersion =
+                (settings.tile_glass_dispersion + steps * 0.2).clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassBevelSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_BEVEL_DIP_LIMITS;
+            settings.tile_glass_bevel_dip =
+                (settings.tile_glass_bevel_dip + steps * 2.0).clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassBlurSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_BLUR_SIGMA_LIMITS;
+            settings.tile_glass_blur_sigma =
+                (settings.tile_glass_blur_sigma + steps * 1.0).clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassGlareSlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_GLARE_INTENSITY_LIMITS;
+            settings.tile_glass_glare_intensity =
+                (settings.tile_glass_glare_intensity + steps * 0.1).clamp(lo, hi);
+        }
+        SettingsControlId::TileGlassTintOpacitySlider => {
+            let (lo, hi) = bicktop_core::TILE_GLASS_TINT_OPACITY_LIMITS;
+            settings.tile_glass_tint_opacity =
+                (settings.tile_glass_tint_opacity + steps * 0.05).clamp(lo, hi);
         }
         SettingsControlId::BrightnessSlider => {
             let dim = (-settings.wallpaper_brightness + steps * 0.05).clamp(0.0, 1.0);

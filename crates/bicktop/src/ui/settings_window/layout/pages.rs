@@ -1,5 +1,29 @@
 use super::*;
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum SettingsSectionId {
+    LiquidPanelOptics,
+    LiquidTileOptics,
+}
+
+impl SettingsSectionId {
+    #[must_use]
+    pub const fn bit(self) -> u32 {
+        match self {
+            Self::LiquidPanelOptics => 1 << 0,
+            Self::LiquidTileOptics => 1 << 1,
+        }
+    }
+
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::LiquidPanelOptics => "面板液态玻璃光学参数",
+            Self::LiquidTileOptics => "磁贴液态玻璃参数",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettingsPage {
     ModeAndSummon,
@@ -149,18 +173,22 @@ pub(super) fn build_theme(builder: &mut LayoutBuilder, settings: &Settings) {
             builder.swatch_grid(true, SETTINGS_TINT_COLOR_PRESETS.len());
         }
         BackgroundEffect::Liquid => {
-            if !(settings.run_mode == RunMode::Start && settings.start_fullscreen) {
-                builder.slider_row(SettingsControlId::LiquidRadiusSlider, "玻璃圆角");
+            if builder.collapsible_section(SettingsSectionId::LiquidPanelOptics) {
+                if !(settings.run_mode == RunMode::Start && settings.start_fullscreen) {
+                    builder.slider_row(SettingsControlId::LiquidRadiusSlider, "玻璃圆角");
+                }
+                builder.slider_row(SettingsControlId::GlassBevelSlider, "折射厚度");
+                builder.slider_row(SettingsControlId::RefractionSlider, "折射系数");
+                builder.slider_row(SettingsControlId::GlassDispersionSlider, "色散增益");
+                builder.slider_row(SettingsControlId::GlassBlurSlider, "磨砂模糊");
+                builder.slider_row(SettingsControlId::GlassGlareSlider, "高光强度");
+                builder.slider_row(SettingsControlId::TintOpacitySlider, "色调浓度");
+                builder.sub_gap();
+                builder.section("玻璃色调");
+                builder.swatch_grid(true, SETTINGS_TINT_COLOR_PRESETS.len());
+                builder.sub_gap();
             }
-            builder.slider_row(SettingsControlId::RefractionSlider, "折射强度");
-            builder.slider_row(SettingsControlId::GlassDispersionSlider, "色散强度");
-            builder.slider_row(SettingsControlId::GlassBevelSlider, "边缘厚度");
-            builder.slider_row(SettingsControlId::GlassBlurSlider, "磨砂模糊");
-            builder.slider_row(SettingsControlId::GlassGlareSlider, "高光强度");
-            builder.slider_row(SettingsControlId::TintOpacitySlider, "色调浓度");
-            builder.sub_gap();
-            builder.section("玻璃色调");
-            builder.swatch_grid(true, SETTINGS_TINT_COLOR_PRESETS.len());
+            build_tile_glass_section(builder, settings);
         }
     }
     builder.end_group();
@@ -174,22 +202,45 @@ pub(super) fn build_theme(builder: &mut LayoutBuilder, settings: &Settings) {
     }
 }
 
-pub(super) fn build_tiles(builder: &mut LayoutBuilder) {
-    builder.section("网格与间距");
+fn build_tile_glass_section(builder: &mut LayoutBuilder, settings: &Settings) {
+    if builder.collapsible_section(SettingsSectionId::LiquidTileOptics) {
+        builder.switch_row(
+            SettingsControlId::TileLiquidGlassSwitch,
+            "启用磁贴液态玻璃",
+            Some("为磁贴启用独立光学折射、色散边缘与菲涅尔高光"),
+        );
+        if settings.tile_liquid_glass {
+            builder.slider_row(SettingsControlId::CornerSlider, "磁贴圆角");
+            builder.slider_row(SettingsControlId::TileGlassBevelSlider, "磁贴折射厚度");
+            builder.slider_row(SettingsControlId::TileGlassRefractionSlider, "磁贴折射系数");
+            builder.slider_row(SettingsControlId::TileGlassDispersionSlider, "磁贴色散增益");
+            builder.slider_row(SettingsControlId::TileGlassBlurSlider, "磁贴磨砂模糊");
+            builder.slider_row(SettingsControlId::TileGlassGlareSlider, "磁贴高光强度");
+            builder.slider_row(
+                SettingsControlId::TileGlassTintOpacitySlider,
+                "磁贴色调浓度",
+            );
+        }
+        builder.sub_gap();
+    }
+}
+
+pub(super) fn build_tiles(builder: &mut LayoutBuilder, settings: &Settings) {
+    builder.section("网格与交互");
     builder.slider_row(SettingsControlId::TileScaleSlider, "整体缩放");
     builder.slider_row(SettingsControlId::IconScaleSlider, "图标整体缩放");
     builder.slider_row(SettingsControlId::TileGapSlider, "磁贴间距");
     builder.slider_row(SettingsControlId::GroupUnitsSlider, "分组列宽");
     builder.slider_row(SettingsControlId::GroupGapSlider, "分组间距");
     builder.slider_row(SettingsControlId::CornerSlider, "磁贴圆角");
+    builder.switch_row(
+        SettingsControlId::TileDragAvoidanceSwitch,
+        "拖动时磁贴避让",
+        Some("关闭后拖动到其他磁贴上方不会挤开对方，无空位时将回到原处"),
+    );
     builder.end_group();
 
     builder.section("外观与显示");
-    builder.switch_row(
-        SettingsControlId::TileLiquidGlassSwitch,
-        "磁贴液态玻璃效果",
-        Some("为磁贴启用光学折射、色散边缘与菲涅尔高光"),
-    );
     builder.slider_row(SettingsControlId::TileOpacitySlider, "磁贴不透明度");
     builder.switch_row(
         SettingsControlId::ShowTileLabelsSwitch,
@@ -202,6 +253,8 @@ pub(super) fn build_tiles(builder: &mut LayoutBuilder) {
         None,
     );
     builder.end_group();
+
+    build_tile_glass_section(builder, settings);
 
     builder.default_size_block();
     builder.end_group();

@@ -201,6 +201,7 @@ fn p3_new_group_scenario_animates_rename_entry_and_drop_emphasis() {
         drag.target.as_ref(),
         models[1].geometry.grid.columns,
         models[1].geometry.grid.tile_gap_dip,
+        true,
     );
     assert_eq!(
         display_board.groups.len(),
@@ -443,6 +444,7 @@ fn synthetic_drag_state_resolves_previous_and_current_layouts() {
         drag.previous_target.as_ref(),
         DEFAULT_GROUP_UNITS,
         bicktop_core::DEFAULT_TILE_GAP_DIP,
+        true,
     );
     let current = board_for_drag_target(
         &board,
@@ -451,6 +453,7 @@ fn synthetic_drag_state_resolves_previous_and_current_layouts() {
         drag.target.as_ref(),
         DEFAULT_GROUP_UNITS,
         bicktop_core::DEFAULT_TILE_GAP_DIP,
+        true,
     );
     assert_ne!(previous.tiles, current.tiles);
     assert_ne!(previous.tiles, board.tiles);

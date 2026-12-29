@@ -38,6 +38,7 @@ impl<'a> Painter<'a> {
         let mut drag_from_board: Option<TileBoard> = None;
         let mut drag_to_board: Option<TileBoard> = None;
         if let Some(drag) = active_drag {
+            let avoid = model.settings.tile_drag_avoidance;
             drag_from_board = Some(board_for_drag_target(
                 current_board,
                 drag.source_index,
@@ -45,6 +46,7 @@ impl<'a> Painter<'a> {
                 drag.previous_target.as_ref(),
                 grid.columns,
                 grid.tile_gap_dip,
+                avoid,
             ));
             drag_to_board = Some(board_for_drag_target(
                 current_board,
@@ -53,6 +55,7 @@ impl<'a> Painter<'a> {
                 drag.target.as_ref(),
                 grid.columns,
                 grid.tile_gap_dip,
+                avoid,
             ));
         }
         if let Some(drag) = active_group_drag {

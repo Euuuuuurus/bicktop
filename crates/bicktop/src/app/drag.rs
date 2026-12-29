@@ -47,7 +47,7 @@ impl App {
         let y_dip = (self.pointer_y as f32 - grid.grid_top) / scale;
         let origin = drag.floating_viewport_origin_dip();
         let layout = grid.grouped_layout(&self.tile_board);
-        bicktop_core::resolve_free_drag_target(
+        bicktop_core::resolve_free_drag_target_with_options(
             &self.tile_board,
             &layout,
             drag.source_index,
@@ -57,6 +57,7 @@ impl App {
             origin.1,
             self.scroll_dip,
             grid.tile_gap_dip,
+            self.settings.tile_drag_avoidance,
         )
     }
 
@@ -111,7 +112,7 @@ impl App {
         );
         let x_dip = pointer_viewport.0;
         let y_dip = pointer_viewport.1;
-        let target = bicktop_core::resolve_free_drag_target(
+        let target = bicktop_core::resolve_free_drag_target_with_options(
             &self.tile_board,
             &layout,
             press.source_index,
@@ -121,6 +122,7 @@ impl App {
             source_viewport_origin.1,
             self.scroll_dip,
             grid.tile_gap_dip,
+            self.settings.tile_drag_avoidance,
         );
         let reorder_duration =
             self.scaled_animation_duration(bicktop_core::tile_ui::DRAG_REORDER_MS);
@@ -328,12 +330,13 @@ impl App {
         let before_board = self.tile_board.clone();
         let grid = self.geometry().grid;
         let moved = drag.target.as_ref().is_some_and(|target| {
-            bicktop_core::apply_drag_target_in_grid(
+            bicktop_core::apply_drag_target_in_grid_with_avoidance(
                 &mut self.tile_board,
                 drag.source_index,
                 target,
                 grid.columns,
                 grid.tile_gap_dip,
+                self.settings.tile_drag_avoidance,
             )
         });
         if moved {

@@ -105,7 +105,7 @@ pub const RIGHT_STATUS_BAR_RGB: [u8; 3] = [14, 19, 27];
 /// Default and allowed corner radii. Win10 tiles are square by default.
 pub const DEFAULT_TILE_CORNER_RADIUS_DIP: f32 = 0.0;
 pub const TILE_CORNER_RADIUS_MIN_DIP: f32 = 0.0;
-pub const TILE_CORNER_RADIUS_MAX_DIP: f32 = 16.0;
+pub const TILE_CORNER_RADIUS_MAX_DIP: f32 = 48.0;
 /// Default and allowed user-visible tile scaling.
 pub const DEFAULT_TILE_SCALE: f32 = 1.0;
 pub const TILE_SCALE_MIN: f32 = 0.50;

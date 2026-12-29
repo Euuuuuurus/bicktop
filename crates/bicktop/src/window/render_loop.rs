@@ -2,10 +2,35 @@
 
 use super::*;
 
+thread_local! {
+    static LIQUID_LIVE_TIMER_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn set_liquid_live_timer(hwnd: HWND, active: bool) {
+    if LIQUID_LIVE_TIMER_ACTIVE.get() == active {
+        return;
+    }
+    unsafe {
+        if active {
+            let _ = SetTimer(Some(hwnd), TIMER_LIQUID_LIVE, 16, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), TIMER_LIQUID_LIVE);
+        }
+    }
+    LIQUID_LIVE_TIMER_ACTIVE.set(active);
+}
+
 pub(super) fn tick_vsync_animation_frame(hwnd: HWND, app: &mut App) {
     let _ = app.advance_animation_at(Instant::now());
     consume_start_hide_request(hwnd, app);
     finish_start_exit_if_ready(hwnd, app);
+    if !app.bottom_mode
+        && app.run_mode == bicktop_core::RunMode::Start
+        && !crate::start_mode::is_visible()
+    {
+        sync_animation_timers(hwnd, app);
+        return;
+    }
     REDRAW_PENDING.store(false, std::sync::atomic::Ordering::Release);
     render_animation_frame(hwnd, app);
 }
@@ -19,6 +44,7 @@ pub(super) fn render_animation_frame(hwnd: HWND, app: &mut App) {
     let height = app.height.max(1) as u32;
     let waitable_active = waitable_vsync_handle(app).is_some();
     if !waitable_active
+        && app.settings.background_effect != bicktop_core::BackgroundEffect::Liquid
         && app.motion_surface_clean
         && app.is_pure_window_motion()
         && !render::frame_trace_enabled()
@@ -35,6 +61,17 @@ pub(super) fn render_animation_frame(hwnd: HWND, app: &mut App) {
 }
 
 pub(super) fn render_current_frame(hwnd: HWND, app: &mut App) {
+    if !app.bottom_mode
+        && app.run_mode == bicktop_core::RunMode::Start
+        && !crate::start_mode::is_visible()
+    {
+        set_liquid_live_timer(hwnd, false);
+        if let Some(presenter) = app.window_presenter.as_ref() {
+            presenter.release_live_liquid();
+        }
+        sync_animation_timers(hwnd, app);
+        return;
+    }
     let frame_start = Instant::now();
     let _ = app.poll_folder_results();
     let _ = app.poll_icon_results();
@@ -144,6 +181,7 @@ pub(super) fn render_current_frame(hwnd: HWND, app: &mut App) {
 pub(super) fn sync_animation_timers(hwnd: HWND, app: &mut App) {
     let now = Instant::now();
     if app.needs_continuous_frames() {
+        set_liquid_live_timer(hwnd, false);
         if SPARSE_TIMER_DEADLINE.get().is_some() {
             // SAFETY: The sparse timer belongs to this live window.
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_SPARSE) };
@@ -168,6 +206,7 @@ pub(super) fn sync_animation_timers(hwnd: HWND, app: &mut App) {
     }
 
     frame_stats::flush_if_active("idle", current_display_refresh_hz(hwnd));
+    set_liquid_live_timer(hwnd, is_live_liquid_glass_active(app));
     let _ = app.catch_up_wall_clock(now);
     if app.timer_animation_running {
         // SAFETY: The animation timer belongs to this live window.

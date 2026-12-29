@@ -45,7 +45,9 @@ pub(super) fn destroy_application(hwnd: HWND, app: &mut App) {
         let _ = KillTimer(Some(hwnd), TIMER_TILES);
         let _ = KillTimer(Some(hwnd), TIMER_SPARSE);
         let _ = KillTimer(Some(hwnd), TIMER_SETTINGS_WATCH);
+        let _ = KillTimer(Some(hwnd), TIMER_LIQUID_LIVE);
     }
+    set_liquid_live_timer(hwnd, false);
     app.timer_animation_running = false;
     set_high_res_timer(false);
     SPARSE_TIMER_DEADLINE.set(None);
@@ -379,7 +381,7 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                     blur_sigma: app.settings.glass_blur_sigma.max(0.0) * scale,
                     refraction: app.settings.refraction_strength.max(0.0),
                     dispersion: app.settings.glass_dispersion.max(0.0),
-                    bevel_px: app.settings.glass_bevel_dip.max(6.0) * scale,
+                    bevel_px: app.settings.glass_bevel_dip.max(4.0) * scale,
                     corner_radius_px,
                     glare_intensity: app.settings.glass_glare_intensity.max(0.0),
                     tint_rgb: [
@@ -388,6 +390,12 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                         f32::from(tint_bytes[2]) / 255.0,
                     ],
                     tint_opacity: app.settings.glass_tint_opacity.clamp(0.0, 1.0),
+                    tile_bevel_px: app.settings.tile_glass_bevel_dip.max(4.0) * scale,
+                    tile_refraction: app.settings.tile_glass_refraction.max(0.0),
+                    tile_dispersion: app.settings.tile_glass_dispersion.max(0.0),
+                    tile_blur_sigma: app.settings.tile_glass_blur_sigma.max(0.0) * scale,
+                    tile_glare_intensity: app.settings.tile_glass_glare_intensity.max(0.0),
+                    tile_tint_opacity: app.settings.tile_glass_tint_opacity.clamp(0.0, 1.0),
                     tile_lenses,
                 }
             }
@@ -407,6 +415,12 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                     glare_intensity: 0.0,
                     tint_rgb: [0.0, 0.0, 0.0],
                     tint_opacity: 0.0,
+                    tile_bevel_px: 0.0,
+                    tile_refraction: 0.0,
+                    tile_dispersion: 0.0,
+                    tile_blur_sigma: 0.0,
+                    tile_glare_intensity: 0.0,
+                    tile_tint_opacity: 0.0,
                     tile_lenses: Vec::new(),
                 }
             }

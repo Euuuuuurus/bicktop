@@ -12,9 +12,11 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TileGlassParams {
     pub enabled: bool,
+    pub refraction: f32,
     pub dispersion: f32,
     pub bevel_dip: f32,
     pub glare_intensity: f32,
+    pub tint_opacity: f32,
     pub tint_rgb: [u8; 3],
 }
 
@@ -59,7 +61,8 @@ impl<'a> Painter<'a> {
         };
         let sel_boost = if visual.selected { 0.12 } else { 0.0 };
         let body_rgb = mix_color(base, tint_color, 0.42);
-        let body_alpha = (visual.tile_opacity * 0.22 + hover_boost + sel_boost).clamp(0.05, 0.34);
+        let body_alpha =
+            (glass.tint_opacity * visual.tile_opacity + hover_boost + sel_boost).clamp(0.03, 0.72);
         self.round_rect(
             bounds,
             corner_radius,
@@ -69,8 +72,7 @@ impl<'a> Painter<'a> {
         );
 
         // 3. Cached per-size SDF Fresnel + glare + chromatic prism rim bitmap.
-        let bevel =
-            (glass.bevel_dip * self.scale * 0.45).clamp(6.0, (w.min(h) as f32 * 0.38).max(6.0));
+        let bevel = (glass.bevel_dip * self.scale).clamp(4.0, (w.min(h) as f32 * 0.48).max(4.0));
         let key = quantize_glass_key(
             w,
             h,

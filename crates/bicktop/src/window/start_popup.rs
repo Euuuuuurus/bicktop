@@ -183,6 +183,13 @@ pub(super) fn on_compositor_motion_completed(hwnd: HWND, app: &mut App, generati
     update_diagnostic_title(hwnd, app);
 }
 
+pub(super) fn is_live_liquid_glass_active(app: &App) -> bool {
+    !app.bottom_mode
+        && app.run_mode == bicktop_core::RunMode::Start
+        && app.settings.background_effect == bicktop_core::BackgroundEffect::Liquid
+        && crate::start_mode::is_visible()
+}
+
 fn try_launch_compositor_motion(
     hwnd: HWND,
     app: &mut App,
@@ -190,6 +197,7 @@ fn try_launch_compositor_motion(
     from_motion: render::BackdropMotion,
 ) -> bool {
     let can_comp = app.run_mode == bicktop_core::RunMode::Start
+        && app.settings.background_effect != bicktop_core::BackgroundEffect::Liquid
         && !render::frame_trace_enabled()
         && app
             .window_presenter
@@ -261,10 +269,11 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
     let width = app.width.max(1) as u32;
     let height = app.height.max(1) as u32;
     let _ = ensure_window_presenter(hwnd, app, width, height);
-    let comp_mode = app
-        .window_presenter
-        .as_ref()
-        .is_some_and(Presenter::supports_compositor_motion);
+    let comp_mode = app.settings.background_effect != bicktop_core::BackgroundEffect::Liquid
+        && app
+            .window_presenter
+            .as_ref()
+            .is_some_and(Presenter::supports_compositor_motion);
     let use_comp_shadow = app
         .window_presenter
         .as_ref()
@@ -386,6 +395,10 @@ pub(super) fn finish_start_exit_if_ready(hwnd: HWND, app: &mut App) {
         // SAFETY: hwnd is the owned start popup and is still live.
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        set_liquid_live_timer(hwnd, false);
+        if let Some(presenter) = app.window_presenter.as_ref() {
+            presenter.release_live_liquid();
         }
         crate::start_mode::finish_hide();
         let _ = app.close_nav_panel();

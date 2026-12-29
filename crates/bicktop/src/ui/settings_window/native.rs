@@ -38,7 +38,7 @@ use crate::app::class_cursors;
 use crate::render::Frame;
 
 use super::draw::{SettingsRenderState, render_settings_frame};
-use super::layout::{SettingsControlId, SettingsLayout, SettingsPage};
+use super::layout::{SettingsControlId, SettingsLayout, SettingsPage, SettingsSectionId};
 use motion::VisualSnapshot;
 
 pub const SETTINGS_WINDOW_CLASS: PCWSTR = w!("Bicktop.Settings");
@@ -95,6 +95,7 @@ struct SettingsWindowState {
     search_query: String,
     search_focused: bool,
     editing_slider: Option<(SettingsControlId, String)>,
+    collapsed_sections: u32,
 }
 
 impl SettingsWindowState {
@@ -119,7 +120,7 @@ impl SettingsWindowState {
 
     pub(super) fn layout(&self) -> Option<SettingsLayout> {
         let (width, height, scale) = self.metrics()?;
-        Some(SettingsLayout::new_with_search(
+        Some(SettingsLayout::new_with_state(
             self.page,
             width,
             height,
@@ -127,6 +128,7 @@ impl SettingsWindowState {
             self.scroll_dip,
             &self.settings,
             &self.search_query,
+            self.collapsed_sections,
         ))
     }
 
@@ -253,6 +255,11 @@ fn open_or_activate_for_page(
     }
 
     ensure_class_registered()?;
+    let default_collapsed = if settings.tile_liquid_glass {
+        0
+    } else {
+        SettingsSectionId::LiquidTileOptics.bit()
+    };
     let state = Box::new(SettingsWindowState {
         hwnd: HWND::default(),
         parent,
@@ -273,6 +280,7 @@ fn open_or_activate_for_page(
         search_query: String::new(),
         search_focused: false,
         editing_slider: None,
+        collapsed_sections: default_collapsed,
     });
     let raw = Box::into_raw(state);
     let module = unsafe { GetModuleHandleW(None) }.map_err(|error| error.to_string())?;

@@ -1,9 +1,7 @@
 use super::*;
 use bicktop_core::{
     BACKGROUND_TRANSPARENCY_LIMITS, BLUR_SIGMA_LIMITS, BackgroundEffect, BackgroundFit,
-    BackgroundSource, GLASS_BEVEL_DIP_LIMITS, GLASS_BLUR_SIGMA_LIMITS, GLASS_DISPERSION_LIMITS,
-    GLASS_GLARE_INTENSITY_LIMITS, GLASS_TINT_OPACITY_LIMITS, GROUP_GAP_LIMITS, GROUP_UNITS_MAX,
-    GROUP_UNITS_MIN, LIQUID_GLASS_RADIUS_LIMITS, PANEL_RADIUS_LIMITS, REFRACTION_STRENGTH_LIMITS,
+    BackgroundSource, GROUP_GAP_LIMITS, GROUP_UNITS_MAX, GROUP_UNITS_MIN, PANEL_RADIUS_LIMITS,
     SETTINGS_BACKGROUND_COLOR_PRESETS, SETTINGS_THEME_COLOR_PRESETS, SETTINGS_TINT_COLOR_PRESETS,
     TILE_CORNER_RADIUS_LIMITS, TILE_GAP_LIMITS, TILE_OPACITY_LIMITS, TILE_SCALE_LIMITS, TileSize,
     WindowShadowLevel,
@@ -21,6 +19,7 @@ pub(super) fn draw_controls(
     layout: &SettingsLayout,
     settings: &Settings,
     accent_rgb: [u8; 3],
+    collapsed_sections: u32,
     hovered: Option<SettingsControlId>,
     pressed: Option<SettingsControlId>,
     editing_slider: Option<(SettingsControlId, &str)>,
@@ -42,6 +41,7 @@ pub(super) fn draw_controls(
             layout,
             settings,
             accent_rgb,
+            collapsed_sections,
             hovered,
             pressed,
             editing_slider,
@@ -52,6 +52,7 @@ pub(super) fn draw_controls(
             layout,
             settings,
             accent_rgb,
+            collapsed_sections,
             hovered,
             pressed,
             editing_slider,
@@ -86,6 +87,7 @@ fn draw_theme(
     layout: &SettingsLayout,
     settings: &Settings,
     accent_rgb: [u8; 3],
+    collapsed_sections: u32,
     hovered: Option<SettingsControlId>,
     pressed: Option<SettingsControlId>,
     editing: Option<(SettingsControlId, &str)>,
@@ -260,108 +262,16 @@ fn draw_theme(
             );
         }
         BackgroundEffect::Liquid => {
-            draw_slider(
+            super::liquid_glass::draw_liquid_theme_sections(
                 draw,
                 text,
                 layout,
-                SettingsControlId::LiquidRadiusSlider,
-                settings.liquid_glass_radius_dip,
-                LIQUID_GLASS_RADIUS_LIMITS,
-                &format!("{} px", settings.liquid_glass_radius_dip.round() as i32),
+                settings,
+                accent_rgb,
+                collapsed_sections,
                 hovered,
                 pressed,
-                accent_rgb,
                 editing,
-            );
-            draw_slider(
-                draw,
-                text,
-                layout,
-                SettingsControlId::RefractionSlider,
-                settings.refraction_strength,
-                REFRACTION_STRENGTH_LIMITS,
-                &format!("{:.2}x", settings.refraction_strength),
-                hovered,
-                pressed,
-                accent_rgb,
-                editing,
-            );
-            draw_slider(
-                draw,
-                text,
-                layout,
-                SettingsControlId::GlassDispersionSlider,
-                settings.glass_dispersion,
-                GLASS_DISPERSION_LIMITS,
-                &format!("{:.2}", settings.glass_dispersion),
-                hovered,
-                pressed,
-                accent_rgb,
-                editing,
-            );
-            draw_slider(
-                draw,
-                text,
-                layout,
-                SettingsControlId::GlassBevelSlider,
-                settings.glass_bevel_dip,
-                GLASS_BEVEL_DIP_LIMITS,
-                &format!("{} px", settings.glass_bevel_dip.round() as i32),
-                hovered,
-                pressed,
-                accent_rgb,
-                editing,
-            );
-            draw_slider(
-                draw,
-                text,
-                layout,
-                SettingsControlId::GlassBlurSlider,
-                settings.glass_blur_sigma,
-                GLASS_BLUR_SIGMA_LIMITS,
-                &format!("{} px", settings.glass_blur_sigma.round() as i32),
-                hovered,
-                pressed,
-                accent_rgb,
-                editing,
-            );
-            draw_slider(
-                draw,
-                text,
-                layout,
-                SettingsControlId::GlassGlareSlider,
-                settings.glass_glare_intensity,
-                GLASS_GLARE_INTENSITY_LIMITS,
-                &format!("{:.2}", settings.glass_glare_intensity),
-                hovered,
-                pressed,
-                accent_rgb,
-                editing,
-            );
-            draw_slider(
-                draw,
-                text,
-                layout,
-                SettingsControlId::TintOpacitySlider,
-                settings.glass_tint_opacity,
-                GLASS_TINT_OPACITY_LIMITS,
-                &format!("{}%", (settings.glass_tint_opacity * 100.0).round() as i32),
-                hovered,
-                pressed,
-                accent_rgb,
-                editing,
-            );
-            draw_swatches(
-                draw,
-                text,
-                layout,
-                &SETTINGS_TINT_COLOR_PRESETS,
-                settings.glass_tint_color.channels(),
-                SettingsControlId::TintSwatch,
-                ColorPickerTarget::Tint,
-                hovered,
-                pressed,
-                accent_rgb,
             );
         }
     }
@@ -387,6 +297,7 @@ fn draw_tiles(
     layout: &SettingsLayout,
     settings: &Settings,
     accent_rgb: [u8; 3],
+    collapsed_sections: u32,
     hovered: Option<SettingsControlId>,
     pressed: Option<SettingsControlId>,
     editing: Option<(SettingsControlId, &str)>,
@@ -485,11 +396,22 @@ fn draw_tiles(
     switch_ctrl(
         draw,
         layout,
-        SettingsControlId::TileLiquidGlassSwitch,
-        settings.tile_liquid_glass,
+        SettingsControlId::TileDragAvoidanceSwitch,
+        settings.tile_drag_avoidance,
         hovered,
         pressed,
         accent_rgb,
+    );
+    super::liquid_glass::draw_tile_glass_section(
+        draw,
+        text,
+        layout,
+        settings,
+        accent_rgb,
+        collapsed_sections,
+        hovered,
+        pressed,
+        editing,
     );
     switch_ctrl(
         draw,
@@ -530,7 +452,7 @@ fn draw_tiles(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_swatches(
+pub(super) fn draw_swatches(
     draw: &Drawing<'_>,
     text: &TextRenderer,
     layout: &SettingsLayout,

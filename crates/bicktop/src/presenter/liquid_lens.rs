@@ -32,6 +32,12 @@ pub(crate) struct BackdropMaterial {
     pub glare_intensity: f32,
     pub tint_rgb: [f32; 3],
     pub tint_opacity: f32,
+    pub tile_bevel_px: f32,
+    pub tile_refraction: f32,
+    pub tile_dispersion: f32,
+    pub tile_blur_sigma: f32,
+    pub tile_glare_intensity: f32,
+    pub tile_tint_opacity: f32,
     pub tile_lenses: Vec<TileLensRect>,
 }
 

@@ -257,6 +257,7 @@ struct IconDraw<'a> {
 pub(crate) use cache::RenderResources;
 pub(crate) use model::{
     build_live_model, draw_model_to_target, end_motion_for_close, start_motion_at_zero,
+    start_window_motion,
 };
 pub(crate) struct RenderModel<'a> {
     pub(crate) width: u32,
@@ -630,6 +631,7 @@ fn board_for_drag_target(
     target: Option<&DragTarget>,
     columns: u16,
     tile_gap_dip: f32,
+    avoid_others: bool,
 ) -> TileBoard {
     let mut resolved = board.clone();
     let Some(target) = target else {
@@ -647,12 +649,13 @@ fn board_for_drag_target(
                 .position(|tile| tile.id == source_tile_id)
         });
     if let Some(source) = source {
-        let _ = bicktop_core::apply_drag_target_in_grid(
+        let _ = bicktop_core::apply_drag_target_in_grid_with_avoidance(
             &mut resolved,
             source,
             target,
             columns,
             tile_gap_dip,
+            avoid_others,
         );
     }
     resolved

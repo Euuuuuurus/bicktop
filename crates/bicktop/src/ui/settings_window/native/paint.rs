@@ -30,6 +30,7 @@ pub(super) fn paint_settings(hwnd: HWND) {
                 .editing_slider
                 .as_ref()
                 .map(|(id, buf)| (*id, buf.as_str())),
+            collapsed_sections: state.collapsed_sections,
         },
     );
     if let Ok(mut frame) = rendered {
@@ -50,6 +51,7 @@ pub(super) fn paint_settings(hwnd: HWND) {
                             .editing_slider
                             .as_ref()
                             .map(|(id, buf)| (*id, buf.as_str())),
+                        collapsed_sections: state.collapsed_sections,
                     },
                 )
                 && let Ok(blended) =
@@ -81,6 +83,7 @@ pub(super) fn paint_settings(hwnd: HWND) {
                         search_query: "",
                         search_focused: false,
                         editing_slider: None,
+                        collapsed_sections: state.collapsed_sections,
                     },
                 )
                 && let Ok(blended) =

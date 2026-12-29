@@ -25,7 +25,7 @@ const PAGE_TITLE_TOP_DIP: f32 = 32.0;
 const PAGE_TITLE_HEIGHT_DIP: f32 = 40.0;
 const CONTENT_START_DIP: f32 = 96.0;
 
-pub use pages::SettingsPage;
+pub use pages::{SettingsPage, SettingsSectionId};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DipRect {
@@ -93,6 +93,14 @@ pub enum SettingsControlId {
     GlassBlurSlider,
     GlassGlareSlider,
     TileLiquidGlassSwitch,
+    TileDragAvoidanceSwitch,
+    TileGlassRefractionSlider,
+    TileGlassDispersionSlider,
+    TileGlassBevelSlider,
+    TileGlassBlurSlider,
+    TileGlassGlareSlider,
+    TileGlassTintOpacitySlider,
+    SectionToggle(SettingsSectionId),
     BlurSlider,
     TintOpacitySlider,
     BrightnessSlider,
@@ -171,6 +179,12 @@ impl SettingsControlId {
                 | Self::GlassBevelSlider
                 | Self::GlassBlurSlider
                 | Self::GlassGlareSlider
+                | Self::TileGlassRefractionSlider
+                | Self::TileGlassDispersionSlider
+                | Self::TileGlassBevelSlider
+                | Self::TileGlassBlurSlider
+                | Self::TileGlassGlareSlider
+                | Self::TileGlassTintOpacitySlider
                 | Self::BrightnessSlider
                 | Self::TileScaleSlider
                 | Self::IconScaleSlider
@@ -244,9 +258,11 @@ impl SettingsLayout {
             requested_scroll_dip,
             settings,
             "",
+            0,
         )
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn new_with_search(
         page: SettingsPage,
@@ -265,6 +281,31 @@ impl SettingsLayout {
             requested_scroll_dip,
             settings,
             search_query,
+            0,
+        )
+    }
+
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_state(
+        page: SettingsPage,
+        width_px: u32,
+        height_px: u32,
+        scale: f32,
+        requested_scroll_dip: f32,
+        settings: &Settings,
+        search_query: &str,
+        collapsed_sections: u32,
+    ) -> Self {
+        compute_layout(
+            page,
+            width_px,
+            height_px,
+            scale,
+            requested_scroll_dip,
+            settings,
+            search_query,
+            collapsed_sections,
         )
     }
 
@@ -329,6 +370,7 @@ impl SettingsLayout {
 /// Single source of truth for every settings page rectangle. The builder runs
 /// top-to-bottom on an 8 DIP grid, records labels separately from interactive
 /// controls, and shifts the complete content stack by the scroll offset.
+#[allow(clippy::too_many_arguments)]
 fn compute_layout(
     page: SettingsPage,
     width_px: u32,
@@ -337,6 +379,7 @@ fn compute_layout(
     requested_scroll_dip: f32,
     settings: &Settings,
     search_query: &str,
+    collapsed_sections: u32,
 ) -> SettingsLayout {
     let scale = scale.max(0.5);
     let width_dip = width_px as f32 / scale;
@@ -344,7 +387,7 @@ fn compute_layout(
     let content_x = SETTINGS_NAV_WIDTH_DIP + PAGE_MARGIN_DIP;
     let content_right = (width_dip - PAGE_MARGIN_DIP).max(content_x + 1.0);
     let content_width = (content_right - content_x).max(1.0);
-    let mut builder = LayoutBuilder::new(content_x, content_width);
+    let mut builder = LayoutBuilder::new(content_x, content_width, collapsed_sections);
 
     builder.push_control(
         SettingsControlId::SearchBox,
@@ -388,7 +431,7 @@ fn compute_layout(
         match page {
             SettingsPage::ModeAndSummon => general::build_mode_and_summon(&mut builder, settings),
             SettingsPage::Theme => pages::build_theme(&mut builder, settings),
-            SettingsPage::TilesAndLayout => pages::build_tiles(&mut builder),
+            SettingsPage::TilesAndLayout => pages::build_tiles(&mut builder, settings),
             SettingsPage::Motion => general::build_motion(&mut builder),
             SettingsPage::ListView => pages::build_list(&mut builder),
             SettingsPage::ConfigAndSync => pages::build_config_and_sync(&mut builder),
@@ -437,22 +480,34 @@ struct LayoutBuilder {
     content_width: f32,
     right: f32,
     y: f32,
+    collapsed_sections: u32,
     controls: Vec<SettingsControl>,
     texts: Vec<SettingsTextBlock>,
     slider_values: Vec<SettingsSliderValue>,
 }
 
 impl LayoutBuilder {
-    fn new(x: f32, content_width: f32) -> Self {
+    fn new(x: f32, content_width: f32, collapsed_sections: u32) -> Self {
         Self {
             x,
             content_width,
             right: x + content_width,
             y: CONTENT_START_DIP,
+            collapsed_sections,
             controls: Vec::new(),
             texts: Vec::new(),
             slider_values: Vec::new(),
         }
+    }
+
+    fn collapsible_section(&mut self, id: SettingsSectionId) -> bool {
+        let expanded = (self.collapsed_sections & id.bit()) == 0;
+        self.push_control(
+            SettingsControlId::SectionToggle(id),
+            DipRect::new(self.x, self.y, self.content_width, 36.0),
+        );
+        self.y += 36.0 + 10.0;
+        expanded
     }
 
     fn push_control(&mut self, id: SettingsControlId, rect: DipRect) {

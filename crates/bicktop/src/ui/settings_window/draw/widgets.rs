@@ -181,3 +181,56 @@ pub(super) fn draw_choice_row(
         white(if enabled { 0.94 } else { 0.38 }),
     );
 }
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_collapsible_header(
+    draw: &Drawing<'_>,
+    text: &TextRenderer,
+    rect: DipRect,
+    title: &str,
+    expanded: bool,
+    hovered: bool,
+    pressed: bool,
+    accent_rgb: [u8; 3],
+) {
+    let fill = if pressed {
+        white(PRESSED_ALPHA + 0.03)
+    } else if hovered {
+        white(HOVER_ALPHA + 0.02)
+    } else {
+        white(0.05)
+    };
+    draw.rounded(rect, 4.0, fill, Some(white(0.12)));
+    if expanded {
+        draw.fill_rect(
+            DipRect::new(rect.x + 1.0, rect.y + 7.0, 3.0, rect.height - 14.0),
+            rgba(accent_rgb, 0.95),
+        );
+    }
+    let chevron = if expanded { "▾" } else { "▸" };
+    draw.text(
+        text,
+        chevron,
+        DipRect::new(rect.x + 12.0, rect.y + 8.0, 18.0, 20.0),
+        14.0,
+        WEIGHT_SEMI_BOLD,
+        white(0.90),
+    );
+    draw.text(
+        text,
+        title,
+        DipRect::new(rect.x + 30.0, rect.y + 8.0, rect.width - 92.0, 20.0),
+        14.0,
+        WEIGHT_SEMI_BOLD,
+        white(0.96),
+    );
+    let hint = if expanded { "收起" } else { "展开" };
+    draw.text(
+        text,
+        hint,
+        DipRect::new(rect.right() - 48.0, rect.y + 9.0, 36.0, 18.0),
+        12.0,
+        WEIGHT_NORMAL,
+        white(TEXT_MUTED_ALPHA),
+    );
+}

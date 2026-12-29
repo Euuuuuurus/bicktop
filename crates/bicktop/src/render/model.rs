@@ -263,7 +263,7 @@ pub(crate) fn end_motion_for_close(app: &App) -> BackdropMotion {
     )
 }
 
-pub(super) fn start_window_motion(model: &RenderModel<'_>) -> BackdropMotion {
+pub(crate) fn start_window_motion(model: &RenderModel<'_>) -> BackdropMotion {
     compute_window_motion(
         model.animation_kind,
         model.animation_progress,
@@ -542,7 +542,10 @@ impl<'a> RenderModel<'a> {
                     RenameTarget::Tile { .. } => None,
                 }),
             rename_text: app.rename_state.as_ref().map(|state| state.text.as_str()),
-            tile_corner_radius_dip: app.settings.tile_corner_radius_dip.clamp(0.0, 8.0),
+            tile_corner_radius_dip: app.settings.tile_corner_radius_dip.clamp(
+                bicktop_core::TILE_CORNER_RADIUS_MIN_DIP,
+                bicktop_core::TILE_CORNER_RADIUS_MAX_DIP,
+            ),
             tile_color_mode: app.settings.tile_color_mode,
             context_menu: app.context_menu.as_ref(),
             closing_context_menu: app.closing_context_menu.as_ref(),

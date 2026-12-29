@@ -34,6 +34,7 @@ pub(crate) mod compositor_motion;
 mod d2d_gpu;
 mod liquid_gpu;
 pub(crate) mod liquid_lens;
+mod liquid_shader;
 pub(crate) use liquid_lens::{BackdropMaterial, TileLensRect};
 mod windows_composition;
 
@@ -390,6 +391,16 @@ impl Presenter {
         self.set_backdrop_mode(Some(material));
     }
 
+    pub fn poll_live_liquid_desktop_changed(&self) -> bool {
+        self.live_liquid.borrow_mut().poll_desktop_changed()
+    }
+
+    pub fn release_live_liquid(&self) {
+        self.live_liquid
+            .borrow_mut()
+            .release_duplication_and_affinity();
+    }
+
     pub fn set_motion(&self, motion: crate::render::BackdropMotion) -> bool {
         if let Surface::WindowsComposition { surface } = &self.surface {
             surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
@@ -420,12 +431,14 @@ impl Presenter {
                 swap_chain
             }
         };
+        let model_motion = crate::render::start_window_motion(model);
         let gpu_liquid_drawn = self.live_liquid.borrow_mut().try_render(
             &self.device,
             &self.context,
             swap_chain,
             self.width,
             self.height,
+            model_motion,
         );
         if let Surface::WindowsComposition { surface } = &self.surface {
             surface.set_backdrop_hidden_for_gpu_liquid(gpu_liquid_drawn);
