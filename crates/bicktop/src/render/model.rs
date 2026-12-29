@@ -243,6 +243,26 @@ pub(crate) fn current_window_motion(app: &App) -> BackdropMotion {
     )
 }
 
+pub(crate) fn start_motion_at_zero(app: &App) -> BackdropMotion {
+    compute_window_motion(
+        AnimationKind::StartOpen,
+        0.0,
+        app.settings.start_animation,
+        app.settings.run_mode,
+        app.height.max(1) as u32,
+    )
+}
+
+pub(crate) fn end_motion_for_close(app: &App) -> BackdropMotion {
+    compute_window_motion(
+        AnimationKind::StartClose,
+        1.0,
+        app.settings.start_animation,
+        app.settings.run_mode,
+        app.height.max(1) as u32,
+    )
+}
+
 pub(super) fn start_window_motion(model: &RenderModel<'_>) -> BackdropMotion {
     compute_window_motion(
         model.animation_kind,

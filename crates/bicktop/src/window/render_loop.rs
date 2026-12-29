@@ -61,9 +61,10 @@ pub(super) fn render_current_frame(hwnd: HWND, app: &mut App) {
         let (gpu_window_motion, can_gpu_direct, vsync) =
             if presenter_ready && let Some(presenter) = app.window_presenter.as_ref() {
                 stats_backend = presenter.strategy().label();
-                let live_backdrop = app.uses_system_material()
-                    && !render::frame_trace_enabled()
-                    && presenter.supports_live_backdrop();
+                let live_backdrop = !render::frame_trace_enabled()
+                    && (presenter.supports_live_backdrop()
+                        || (app.run_mode == bicktop_core::RunMode::Start
+                            && presenter.supports_compositor_motion()));
                 let gpu = !render::frame_trace_enabled() && presenter.supports_gpu_direct_render();
                 let visible =
                     app.run_mode != bicktop_core::RunMode::Start || crate::start_mode::is_visible();

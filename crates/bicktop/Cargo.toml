@@ -9,9 +9,11 @@ bicktop-core = { path = "../bicktop-core" }
 serde.workspace = true
 serde_json.workspace = true
 windows = { workspace = true, features = [
+    "Foundation",
     "Foundation_Numerics",
     "Graphics_Effects",
     "System",
+    "UI",
     "UI_Composition",
     "UI_Composition_Desktop",
     "Win32_Foundation",

@@ -619,6 +619,9 @@ pub struct App {
     pub tile_folder_expand_duration_ms: u32,
     pending_high_surrogate: Option<u16>,
     pub(crate) motion_surface_clean: bool,
+    pub start_window_insets: (i32, i32, i32, i32),
+    pub compositor_motion_active: bool,
+    pub compositor_motion_generation: usize,
     pub window_presenter: Option<Presenter>,
 }
 

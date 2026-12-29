@@ -221,6 +221,9 @@ impl App {
             tile_folder_expand_duration_ms: 0,
             pending_high_surrogate: None,
             motion_surface_clean: false,
+            start_window_insets: (0, 0, 0, 0),
+            compositor_motion_active: false,
+            compositor_motion_generation: 0,
             window_presenter: None,
         };
         app.refresh_visible_folder_snapshots();
@@ -269,11 +272,15 @@ impl App {
         if unsafe { windows::Win32::UI::WindowsAndMessaging::GetClientRect(self.hwnd, &mut rect) }
             .is_ok()
         {
-            self.width = rect.right - rect.left;
-            self.height = rect.bottom - rect.top;
+            let (il, it, ir, ib) = self.start_window_insets;
+            self.width = (rect.right - rect.left - il - ir).max(1);
+            self.height = (rect.bottom - rect.top - it - ib).max(1);
         }
         (self.work_area_bottom, self.work_area_height) =
             work_area_metrics_in_client(self.hwnd).unwrap_or((self.height, self.height));
+        if self.start_window_insets.1 != 0 {
+            self.work_area_bottom = (self.work_area_bottom - self.start_window_insets.1).max(0);
+        }
         let _ = self.refresh_background(false);
         self.reset_canvas_motion_state(true, false);
         self.refresh_visible_folder_snapshots();

@@ -149,7 +149,8 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let _ = initial.refresh_background(true);
         let _ = render::Frame::render(&initial);
         crate::start_mode::activate(hwnd, &initial.settings)?;
-        apply_start_window(hwnd, &initial.settings, false)?;
+        initial.start_window_insets = apply_start_window(hwnd, &initial.settings, false)?;
+        initial.refresh_metrics();
     } else if requested_embedded {
         if let Err(error) = initial.desktop.attach(hwnd) {
             eprintln!("嵌入桌面失败：{error}");

@@ -251,6 +251,11 @@ impl App {
         requests
     }
 
+    #[must_use]
+    pub fn compositor_motion_active(&self) -> bool {
+        self.compositor_motion_active
+    }
+
     #[cfg(test)]
     pub(super) fn advance_animation_timelines(&mut self, raw_delta_ms: u32) -> bool {
         self.advance_animation_timelines_f64(f64::from(raw_delta_ms) / 1000.0, raw_delta_ms)

@@ -59,12 +59,14 @@ pub const WM_APP_SYNC_USER_START_MENU: u32 = WM_APP + 11;
 pub const WM_APP_OPEN_ONBOARDING: u32 = WM_APP + 12;
 pub const WM_APP_OPEN_SEARCH: u32 = WM_APP + 13;
 pub const WM_APP_SEARCH_INDEX_READY: u32 = WM_APP + 14;
+pub const WM_APP_COMPOSITOR_DONE: u32 = crate::presenter::compositor_motion::WM_APP_COMPOSITOR_DONE;
 const TIMER_MAINTAIN_DESKTOP: usize = 1;
 const TIMER_ANIMATION: usize = 2;
 const TIMER_SETTINGS: usize = 3;
 const TIMER_TILES: usize = 4;
 const TIMER_SPARSE: usize = 5;
 const TIMER_SETTINGS_WATCH: usize = 6;
+const TIMER_COMPOSITOR_GUARD: usize = 8;
 const ANIMATION_FRAME_MS: u32 = 8;
 const MIN_TIMER_INTERVAL_MS: u32 = 1;
 const MAX_TIMER_INTERVAL_MS: u32 = 60_000;
@@ -161,15 +163,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_SIZE => {
             app.refresh_metrics();
-            if app.run_mode == bicktop_core::RunMode::Start {
-                shadow::sync_shadow(
-                    hwnd,
-                    crate::start_mode::is_visible() && !crate::start_mode::is_exit_pending(),
-                    app.settings.window_shadow,
-                    app.settings.start_fullscreen,
-                    app.settings.panel_radius_dip,
-                );
-            }
+            sync_start_shadow(hwnd, app);
             sync_animation_timers(hwnd, app);
             invalidate(hwnd);
             LRESULT(0)
@@ -258,6 +252,9 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_TIMER if wparam.0 == TIMER_MAINTAIN_DESKTOP => {
+            if app.needs_continuous_frames() || app.compositor_motion_active() {
+                return LRESULT(0);
+            }
             if app.bottom_mode {
                 maintain_embedded_mode(hwnd, app);
             }
@@ -274,7 +271,17 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == taskbar_host::TIMER_TASKBAR_HOST => {
-            taskbar_host::sync_taskbar_host(hwnd, &app.settings);
+            if !app.needs_continuous_frames() && !app.compositor_motion_active() {
+                taskbar_host::sync_taskbar_host(hwnd, &app.settings);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_COMPOSITOR_GUARD => {
+            on_compositor_motion_completed(hwnd, app, None);
+            LRESULT(0)
+        }
+        WM_APP_COMPOSITOR_DONE => {
+            on_compositor_motion_completed(hwnd, app, Some(wparam.0));
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_ANIMATION => {
@@ -307,6 +314,9 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_SETTINGS_WATCH => {
+            if app.needs_continuous_frames() || app.compositor_motion_active() {
+                return LRESULT(0);
+            }
             if app.reload_settings_if_changed() {
                 finalize_hosted_settings_change(hwnd, app);
                 sync_animation_timers(hwnd, app);
@@ -334,7 +344,7 @@ unsafe extern "system" fn window_proc(
         WM_NCHITTEST
             if app.run_mode == bicktop_core::RunMode::Start && !app.settings.start_fullscreen =>
         {
-            start_popup_hit_test(hwnd, lparam)
+            start_popup_hit_test(hwnd, app.start_window_insets, lparam)
         }
         WM_TIMER if wparam.0 == TIMER_TILES => {
             app.persist_tiles();
@@ -343,7 +353,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = unpack_xy(lparam);
+            let (x, y) = unpack_panel_xy(app, lparam);
             app.pointer_x = x;
             app.pointer_y = y;
             if app.on_pointer_move(x, y) {
@@ -353,7 +363,15 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let (x, y) = unpack_xy(lparam);
+            let (x, y) = unpack_panel_xy(app, lparam);
+            if app.run_mode == bicktop_core::RunMode::Start
+                && (x < 0 || y < 0 || x >= app.width || y >= app.height)
+            {
+                if !app.import_mode {
+                    hide_start_popup(hwnd, app);
+                }
+                return LRESULT(0);
+            }
             app.pointer_x = x;
             app.pointer_y = y;
             app.keyboard_focus_visible = false;
@@ -382,7 +400,7 @@ unsafe extern "system" fn window_proc(
                 // second press of an eager double-click cannot reach a tile.
                 return LRESULT(0);
             }
-            let (x, y) = unpack_xy(lparam);
+            let (x, y) = unpack_panel_xy(app, lparam);
             app.pointer_x = x;
             app.pointer_y = y;
             let changed = app.on_lbutton_up(x, y);
@@ -400,7 +418,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_MBUTTONDOWN => {
-            let (x, y) = unpack_xy(lparam);
+            let (x, y) = unpack_panel_xy(app, lparam);
             if app.on_mbutton_down(x, y, modifier_down(VK_CONTROL), modifier_down(VK_SHIFT)) {
                 sync_animation_timers(hwnd, app);
                 invalidate(hwnd);
@@ -413,7 +431,7 @@ unsafe extern "system" fn window_proc(
                 invalidate(hwnd);
                 return LRESULT(0);
             }
-            let (x, y) = unpack_xy(lparam);
+            let (x, y) = unpack_panel_xy(app, lparam);
             app.pointer_x = x;
             app.pointer_y = y;
             app.on_double_click(x, y, modifier_down(VK_CONTROL));
@@ -436,9 +454,11 @@ unsafe extern "system" fn window_proc(
             };
             // SAFETY: `point` is a valid in/out POINT for the client conversion.
             if unsafe { ScreenToClient(hwnd, &mut point) }.as_bool() {
-                app.pointer_x = point.x;
-                app.pointer_y = point.y;
-                if app.on_wheel(point.x, point.y, delta) {
+                let px = point.x - app.start_window_insets.0;
+                let py = point.y - app.start_window_insets.1;
+                app.pointer_x = px;
+                app.pointer_y = py;
+                if app.on_wheel(px, py, delta) {
                     sync_animation_timers(hwnd, app);
                     invalidate(hwnd);
                 }
@@ -453,8 +473,8 @@ unsafe extern "system" fn window_proc(
                 if unsafe { GetCursorPos(&mut point) }.is_ok() {
                     // SAFETY: hwnd and point are live on this UI thread.
                     if unsafe { ScreenToClient(hwnd, &mut point) }.as_bool() {
-                        app.pointer_x = point.x;
-                        app.pointer_y = point.y;
+                        app.pointer_x = point.x - app.start_window_insets.0;
+                        app.pointer_y = point.y - app.start_window_insets.1;
                     }
                 }
                 if let Some(cursors) = CURSORS.get() {
@@ -508,7 +528,15 @@ unsafe extern "system" fn window_proc(
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_RBUTTONUP => {
-            let (client_x, client_y) = unpack_xy(lparam);
+            let (client_x, client_y) = unpack_panel_xy(app, lparam);
+            if app.run_mode == bicktop_core::RunMode::Start
+                && (client_x < 0 || client_y < 0 || client_x >= app.width || client_y >= app.height)
+            {
+                if !app.import_mode {
+                    hide_start_popup(hwnd, app);
+                }
+                return LRESULT(0);
+            }
             app.pointer_x = client_x;
             app.pointer_y = client_y;
             if !app.handle_sys_search_rbutton_up(client_x, client_y) {
@@ -526,13 +554,19 @@ unsafe extern "system" fn window_proc(
                 sync_animation_timers(hwnd, app);
                 invalidate(hwnd);
             }
-            let anchor = app.geometry().nav_search_input_row();
+            let anchor = offset_anchor_rect(
+                app.geometry().nav_search_input_row(),
+                app.start_window_insets,
+            );
             ime::sync_ime_anchor(hwnd, anchor);
             LRESULT(0)
         }
         WM_IME_COMPOSITION => {
             let flags = lparam.0 as u32;
-            let anchor = app.geometry().nav_search_input_row();
+            let anchor = offset_anchor_rect(
+                app.geometry().nav_search_input_row(),
+                app.start_window_insets,
+            );
             ime::sync_ime_anchor(hwnd, anchor);
             if (flags & ime::FLAG_COMPSTR) != 0 {
                 app.ime_composition =
@@ -751,6 +785,8 @@ use render_loop::*;
 mod runtime;
 use runtime::*;
 mod shadow;
+mod start_popup;
+use start_popup::*;
 mod taskbar_host;
 mod taskbar_icon;
 mod tray;

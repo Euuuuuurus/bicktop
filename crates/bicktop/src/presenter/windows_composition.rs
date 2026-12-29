@@ -1,77 +1,27 @@
 use std::cell::{Cell, RefCell};
-use std::sync::Mutex;
 
 use windows::Foundation::Numerics::{Vector2, Vector3};
-use windows::Foundation::PropertyValue;
-use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::{
-    CompositionBackdropBrush, CompositionBrush, CompositionEffectSourceParameter, Compositor,
-    ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual,
+    Compositor, ContainerVisual, Desktop::DesktopWindowTarget, DropShadow, SpriteVisual,
 };
-use windows::Win32::Foundation::{E_INVALIDARG, HWND};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_HARD;
-use windows::Win32::Graphics::Direct2D::{
-    CLSID_D2D1DisplacementMap, CLSID_D2D1GaussianBlur, D2D1_CHANNEL_SELECTOR_G,
-    D2D1_CHANNEL_SELECTOR_R, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED,
-};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
-use windows::Win32::System::WinRT::Graphics::Direct2D::{
-    GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT, IGraphicsEffectD2D1Interop,
-    IGraphicsEffectD2D1Interop_Impl,
-};
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
 };
-use windows::core::{GUID, HSTRING, IUnknown, Interface, Result, implement, s, w};
+use windows::core::{Interface, Result, s, w};
 
-struct EffectSourcePointer(*mut std::ffi::c_void);
-
-// The COM object owns a counted IGraphicsEffectSource reference. Composition
-// calls the effect's methods under its own synchronization and the source is
-// agile, so moving the pointer between apartment-safe interface calls is
-// valid. Rust's generated Windows interface types do not implement Send/Sync
-// in this crate version.
-unsafe impl Send for EffectSourcePointer {}
-unsafe impl Sync for EffectSourcePointer {}
-
-impl EffectSourcePointer {
-    fn new(source: IGraphicsEffectSource) -> Self {
-        Self(source.into_raw())
-    }
-
-    fn clone_interface(&self) -> Result<IGraphicsEffectSource> {
-        // SAFETY: The stored pointer is a live counted reference for the
-        // lifetime of this object. ManuallyDrop keeps this borrowing view from
-        // releasing that reference; Clone performs the required AddRef.
-        let borrowed = std::mem::ManuallyDrop::new(unsafe { IUnknown::from_raw(self.0) });
-        borrowed.clone().cast()
-    }
-}
-
-impl Drop for EffectSourcePointer {
-    fn drop(&mut self) {
-        // SAFETY: The pointer was produced by IGraphicsEffectSource::into_raw
-        // and is released exactly once with this wrapper.
-        unsafe {
-            drop(IGraphicsEffectSource::from_raw(self.0));
-        }
-    }
-}
-
-/// A Windows Composition effect that blurs the live host backdrop. The effect
-/// is consumed by the system compositor; it never reads an app-owned bitmap.
-#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
-struct BackdropBlurEffect {
-    name: Mutex<HSTRING>,
-    source: Mutex<Option<EffectSourcePointer>>,
-    sigma: f32,
-}
+use super::backdrop_effects::backdrop_material_brush;
+use super::compositor_motion::{
+    CompositorMotionParams, ShadowConfig, ShadowMaskSurface, configure_drop_shadow,
+    start_root_animation, stop_root_animations,
+};
 
 thread_local! {
     static DISPATCHER: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) };
@@ -87,177 +37,10 @@ fn current_thread_dispatcher() -> Result<DispatcherQueueController> {
             threadType: DQTYPE_THREAD_CURRENT,
             apartmentType: DQTAT_COM_STA,
         };
-        // SAFETY: The UI thread initialized a single-threaded COM apartment
-        // before the presenter is created, and options is fully initialized.
         let controller = unsafe { CreateDispatcherQueueController(options) }?;
         *slot.borrow_mut() = Some(controller.clone());
         Ok(controller)
     })
-}
-
-impl windows::Graphics::Effects::IGraphicsEffectSource_Impl for BackdropBlurEffect_Impl {}
-
-impl windows::Graphics::Effects::IGraphicsEffect_Impl for BackdropBlurEffect_Impl {
-    fn Name(&self) -> Result<HSTRING> {
-        self.name
-            .lock()
-            .map(|name| name.clone())
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))
-    }
-
-    fn SetName(&self, name: &HSTRING) -> Result<()> {
-        let mut slot = self
-            .name
-            .lock()
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
-        *slot = name.clone();
-        Ok(())
-    }
-}
-
-impl IGraphicsEffectD2D1Interop_Impl for BackdropBlurEffect_Impl {
-    fn GetEffectId(&self) -> Result<GUID> {
-        Ok(CLSID_D2D1GaussianBlur)
-    }
-
-    fn GetNamedPropertyMapping(
-        &self,
-        name: &windows::core::PCWSTR,
-        index: *mut u32,
-        mapping: *mut windows::Win32::System::WinRT::Graphics::Direct2D::GRAPHICS_EFFECT_PROPERTY_MAPPING,
-    ) -> Result<()> {
-        // The graph has one property. Win2D's public name is BlurAmount while
-        // Direct2D calls it StandardDeviation; accept both and reject unrelated
-        // metadata queries so the effect factory can distinguish properties.
-        let name = unsafe { name.to_string() }.unwrap_or_default();
-        if !matches!(
-            name.as_str(),
-            "BlurAmount" | "StandardDeviation" | "Optimization" | "BorderMode"
-        ) {
-            return Err(windows::core::Error::from(E_INVALIDARG));
-        }
-        if index.is_null() || mapping.is_null() {
-            return Err(windows::core::Error::from(E_INVALIDARG));
-        }
-        // SAFETY: Both pointers were checked above and are supplied by the
-        // compositor for the duration of this callback.
-        unsafe {
-            *index = 0;
-            *mapping = GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
-        }
-        Ok(())
-    }
-
-    fn GetPropertyCount(&self) -> Result<u32> {
-        Ok(3)
-    }
-
-    fn GetProperty(&self, index: u32) -> Result<windows::Foundation::IPropertyValue> {
-        match index {
-            0 => PropertyValue::CreateSingle(self.sigma)?.cast(),
-            1 => PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED.0 as u32)?
-                .cast(),
-            2 => PropertyValue::CreateUInt32(D2D1_BORDER_MODE_HARD.0 as u32)?.cast(),
-            _ => Err(windows::core::Error::from(E_INVALIDARG)),
-        }
-    }
-
-    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
-        if index != 0 {
-            return Err(windows::core::Error::from(E_INVALIDARG));
-        }
-        self.source
-            .lock()
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))?
-            .as_ref()
-            .map(EffectSourcePointer::clone_interface)
-            .transpose()?
-            .ok_or_else(|| windows::core::Error::from(E_INVALIDARG))
-    }
-
-    fn GetSourceCount(&self) -> Result<u32> {
-        Ok(1)
-    }
-}
-
-#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
-struct LiquidDisplacementEffect {
-    name: Mutex<HSTRING>,
-    sources: Mutex<[Option<EffectSourcePointer>; 2]>,
-    scale: f32,
-}
-
-impl windows::Graphics::Effects::IGraphicsEffectSource_Impl for LiquidDisplacementEffect_Impl {}
-
-impl windows::Graphics::Effects::IGraphicsEffect_Impl for LiquidDisplacementEffect_Impl {
-    fn Name(&self) -> Result<HSTRING> {
-        self.name
-            .lock()
-            .map(|name| name.clone())
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))
-    }
-
-    fn SetName(&self, name: &HSTRING) -> Result<()> {
-        let mut slot = self
-            .name
-            .lock()
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
-        *slot = name.clone();
-        Ok(())
-    }
-}
-
-impl IGraphicsEffectD2D1Interop_Impl for LiquidDisplacementEffect_Impl {
-    fn GetEffectId(&self) -> Result<GUID> {
-        Ok(CLSID_D2D1DisplacementMap)
-    }
-
-    fn GetNamedPropertyMapping(
-        &self,
-        _name: &windows::core::PCWSTR,
-        index: *mut u32,
-        mapping: *mut windows::Win32::System::WinRT::Graphics::Direct2D::GRAPHICS_EFFECT_PROPERTY_MAPPING,
-    ) -> Result<()> {
-        if index.is_null() || mapping.is_null() {
-            return Err(windows::core::Error::from(E_INVALIDARG));
-        }
-        // SAFETY: Both output pointers come from the live effect factory.
-        unsafe {
-            *index = 0;
-            *mapping = GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
-        }
-        Ok(())
-    }
-
-    fn GetPropertyCount(&self) -> Result<u32> {
-        Ok(3)
-    }
-
-    fn GetProperty(&self, index: u32) -> Result<windows::Foundation::IPropertyValue> {
-        match index {
-            0 => PropertyValue::CreateSingle(self.scale)?.cast(),
-            1 => PropertyValue::CreateUInt32(D2D1_CHANNEL_SELECTOR_R.0 as u32)?.cast(),
-            2 => PropertyValue::CreateUInt32(D2D1_CHANNEL_SELECTOR_G.0 as u32)?.cast(),
-            _ => Err(windows::core::Error::from(E_INVALIDARG)),
-        }
-    }
-
-    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
-        let sources = self
-            .sources
-            .lock()
-            .map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
-        sources
-            .get(index as usize)
-            .and_then(Option::as_ref)
-            .map(EffectSourcePointer::clone_interface)
-            .transpose()?
-            .ok_or_else(|| windows::core::Error::from(E_INVALIDARG))
-    }
-
-    fn GetSourceCount(&self) -> Result<u32> {
-        Ok(2)
-    }
 }
 
 pub(super) struct WindowsCompositionSurface {
@@ -267,13 +50,21 @@ pub(super) struct WindowsCompositionSurface {
     d3d_context: ID3D11DeviceContext,
     _target: DesktopWindowTarget,
     root: ContainerVisual,
+    shadow_visual: SpriteVisual,
+    drop_shadow: DropShadow,
+    shadow_mask: RefCell<Option<ShadowMaskSurface>>,
+    shadow_config: Cell<Option<ShadowConfig>>,
     backdrop: SpriteVisual,
+    content: SpriteVisual,
     lens: RefCell<Option<super::liquid_lens::LensDisplacementSurface>>,
     pub(super) swap_chain: IDXGISwapChain1,
     hwnd: HWND,
     downlevel_acrylic: bool,
     width: u32,
     height: u32,
+    base_offset: Cell<(f32, f32)>,
+    live_backdrop: Cell<bool>,
+    compositor_animating: Cell<bool>,
     blur_sigma: Cell<f32>,
     refraction_strength: Cell<f32>,
     corner_radius_px: Cell<f32>,
@@ -281,7 +72,6 @@ pub(super) struct WindowsCompositionSurface {
 }
 
 impl WindowsCompositionSurface {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         hwnd: HWND,
         d3d_device: &ID3D11Device,
@@ -289,13 +79,13 @@ impl WindowsCompositionSurface {
         swap_chain: IDXGISwapChain1,
         width: u32,
         height: u32,
-        sigma: f32,
-        refraction: f32,
-        corner_radius_px: f32,
+        material: Option<(f32, f32, f32)>,
     ) -> Result<Self> {
         let dispatcher = current_thread_dispatcher()?;
+        let wants_backdrop = material.is_some();
+        let (sigma, refraction, corner_radius_px) = material.unwrap_or((0.0, 0.0, 0.0));
         let force_downlevel = std::env::var_os("BICKTOP_FORCE_DOWNLEVEL_BACKDROP").is_some();
-        let host_backdrop_enabled = if force_downlevel {
+        let host_backdrop_enabled = if !wants_backdrop || force_downlevel {
             false
         } else {
             let enable_host_backdrop = windows::core::BOOL(1);
@@ -309,7 +99,7 @@ impl WindowsCompositionSurface {
             }
             .is_ok()
         };
-        if !host_backdrop_enabled {
+        if wants_backdrop && !host_backdrop_enabled {
             enable_downlevel_acrylic_backdrop(hwnd);
         }
         let compositor = Compositor::new()?;
@@ -319,7 +109,11 @@ impl WindowsCompositionSurface {
         let surface = unsafe { interop.CreateCompositionSurfaceForSwapChain(&swap_chain) }?;
         let content_brush = compositor.CreateSurfaceBrushWithSurface(&surface)?;
 
-        let lens = if refraction > 0.001 {
+        let panel_size = Vector2 {
+            x: width.max(1) as f32,
+            y: height.max(1) as f32,
+        };
+        let lens = if wants_backdrop && refraction > 0.001 {
             super::liquid_lens::LensDisplacementSurface::create(
                 &compositor,
                 d3d_device,
@@ -333,22 +127,33 @@ impl WindowsCompositionSurface {
             None
         };
         let root = compositor.CreateContainerVisual()?;
-        root.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+        root.SetSize(panel_size)?;
+        let shadow_visual = compositor.CreateSpriteVisual()?;
+        shadow_visual.SetSize(panel_size)?;
+        shadow_visual.SetIsVisible(false)?;
+        shadow_visual.SetOpacity(0.0)?;
+        let drop_shadow = compositor.CreateDropShadow()?;
+        shadow_visual.SetShadow(&drop_shadow)?;
+
         let backdrop = compositor.CreateSpriteVisual()?;
-        backdrop.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
-        let disp_brush = lens.as_ref().map(|l| &l.brush);
-        backdrop.SetBrush(&backdrop_material_brush(
-            &compositor,
-            sigma,
-            refraction,
-            disp_brush,
-        )?)?;
+        backdrop.SetSize(panel_size)?;
+        backdrop.SetIsVisible(wants_backdrop)?;
+        if wants_backdrop {
+            let disp_brush = lens.as_ref().map(|l| &l.brush);
+            backdrop.SetBrush(&backdrop_material_brush(
+                &compositor,
+                sigma,
+                refraction,
+                disp_brush,
+            )?)?;
+        }
         let content = compositor.CreateSpriteVisual()?;
-        content.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+        content.SetSize(panel_size)?;
         content.SetBrush(&content_brush)?;
 
         let children = root.Children()?;
-        children.InsertAtBottom(&backdrop)?;
+        children.InsertAtBottom(&shadow_visual)?;
+        children.InsertAtTop(&backdrop)?;
         children.InsertAtTop(&content)?;
         target.SetRoot(&root)?;
 
@@ -359,20 +164,158 @@ impl WindowsCompositionSurface {
             d3d_context: d3d_context.clone(),
             _target: target,
             root,
+            shadow_visual,
+            drop_shadow,
+            shadow_mask: RefCell::new(None),
+            shadow_config: Cell::new(None),
             backdrop,
+            content,
             lens: RefCell::new(lens),
             swap_chain,
             hwnd,
-            downlevel_acrylic: !host_backdrop_enabled,
+            downlevel_acrylic: wants_backdrop && !host_backdrop_enabled,
             width,
             height,
+            base_offset: Cell::new((0.0, 0.0)),
+            live_backdrop: Cell::new(wants_backdrop),
+            compositor_animating: Cell::new(false),
             blur_sigma: Cell::new(sigma),
             refraction_strength: Cell::new(refraction),
             corner_radius_px: Cell::new(-1.0),
             last_motion: Cell::new((0.0, 1.0, 1.0)),
         };
-        surface.set_corner_radius(corner_radius_px);
+        if wants_backdrop {
+            surface.set_corner_radius(corner_radius_px);
+        }
         Ok(surface)
+    }
+
+    pub(super) fn has_live_backdrop(&self) -> bool {
+        self.live_backdrop.get()
+    }
+
+    pub(super) fn is_compositor_animating(&self) -> bool {
+        self.compositor_animating.get()
+    }
+
+    pub(super) fn set_base_offset(&self, left: f32, top: f32) {
+        let prev = self.base_offset.get();
+        if (prev.0 - left).abs() <= 0.1 && (prev.1 - top).abs() <= 0.1 {
+            return;
+        }
+        self.base_offset.set((left, top));
+        if !self.compositor_animating.get() {
+            let (offset_y, _, _) = self.last_motion.get();
+            let _ = self.root.SetOffset(Vector3 {
+                x: left,
+                y: top + offset_y,
+                z: 0.0,
+            });
+        }
+    }
+
+    pub(super) fn set_backdrop_mode(&self, material: Option<(f32, f32, f32)>) {
+        match material {
+            None => {
+                if self.live_backdrop.replace(false) {
+                    let _ = self.backdrop.SetIsVisible(false);
+                    let _ = self.backdrop.SetBrush(None);
+                    *self.lens.borrow_mut() = None;
+                }
+            }
+            Some((sigma, refraction, corner_radius_px)) => {
+                let was_live = self.live_backdrop.replace(true);
+                let _ = self.backdrop.SetIsVisible(true);
+                if !was_live {
+                    self.blur_sigma.set(-1.0);
+                    self.corner_radius_px.set(-1.0);
+                }
+                self.set_material(sigma, refraction, corner_radius_px);
+            }
+        }
+    }
+
+    pub(super) fn set_shadow(&self, spec: Option<ShadowConfig>) {
+        let prev = self.shadow_config.get();
+        let has_needed_mask = spec.is_none_or(|s| {
+            s.corner_radius_px <= 0.5
+                || self.shadow_mask.borrow().as_ref().is_some_and(|m| {
+                    m.width == self.width
+                        && m.height == self.height
+                        && (m.corner_radius_px - s.corner_radius_px).abs() <= 0.5
+                })
+        });
+        if prev == spec && has_needed_mask {
+            return;
+        }
+        if let Some(s) = spec
+            && s.corner_radius_px > 0.5
+        {
+            if !has_needed_mask {
+                let rebuilt = ShadowMaskSurface::create(
+                    &self.compositor,
+                    &self.d3d_device,
+                    &self.d3d_context,
+                    self.width,
+                    self.height,
+                    s.corner_radius_px,
+                )
+                .ok();
+                *self.shadow_mask.borrow_mut() = rebuilt;
+            }
+        } else {
+            *self.shadow_mask.borrow_mut() = None;
+        }
+        let guard = self.shadow_mask.borrow();
+        configure_drop_shadow(
+            &self.shadow_visual,
+            &self.drop_shadow,
+            spec,
+            guard.as_ref().map(|m| &m.brush),
+        );
+        self.shadow_config.set(spec);
+    }
+
+    pub(super) fn start_compositor_motion(
+        &self,
+        params: CompositorMotionParams,
+        notify_hwnd: HWND,
+        generation: usize,
+    ) -> bool {
+        match start_root_animation(
+            &self.compositor,
+            &self.root,
+            self.base_offset.get(),
+            (self.width, self.height),
+            params,
+            notify_hwnd,
+            generation,
+        ) {
+            Ok(started) => {
+                self.compositor_animating.set(started);
+                if !started {
+                    self.last_motion
+                        .set((params.to_offset_y, params.to_scale, params.to_opacity));
+                } else {
+                    self.last_motion.set((
+                        params.from_offset_y,
+                        params.from_scale,
+                        params.from_opacity,
+                    ));
+                }
+                started
+            }
+            Err(_) => {
+                self.compositor_animating.set(false);
+                false
+            }
+        }
+    }
+
+    pub(super) fn stop_compositor_motion(&self, offset_y: f32, scale: f32, opacity: f32) {
+        self.compositor_animating.set(false);
+        stop_root_animations(&self.root, self.base_offset.get(), offset_y, scale, opacity);
+        self.last_motion.set((offset_y, scale, opacity));
     }
 
     pub(super) fn set_material(&self, sigma: f32, refraction: f32, corner_radius_px: f32) {
@@ -465,52 +408,74 @@ impl WindowsCompositionSurface {
     pub(super) fn resize(&mut self, width: u32, height: u32) {
         self.width = width.max(1);
         self.height = height.max(1);
-        let radius = self.corner_radius_px.get().max(0.0);
-        self.corner_radius_px.set(-1.0);
-        self.set_corner_radius(radius);
-        let refraction = self.refraction_strength.get();
-        if refraction > 0.001 {
-            let rebuilt = super::liquid_lens::LensDisplacementSurface::create(
-                &self.compositor,
-                &self.d3d_device,
-                &self.d3d_context,
-                self.width,
-                self.height,
-                radius,
-            )
-            .ok();
-            *self.lens.borrow_mut() = rebuilt;
-            let guard = self.lens.borrow();
-            if let Ok(brush) = backdrop_material_brush(
-                &self.compositor,
-                self.blur_sigma.get(),
-                refraction,
-                guard.as_ref().map(|l| &l.brush),
-            ) {
-                let _ = self.backdrop.SetBrush(&brush);
+        let panel_size = Vector2 {
+            x: self.width as f32,
+            y: self.height as f32,
+        };
+        let _ = self.root.SetSize(panel_size);
+        let _ = self.shadow_visual.SetSize(panel_size);
+        let _ = self.backdrop.SetSize(panel_size);
+        let _ = self.content.SetSize(panel_size);
+        if self.live_backdrop.get() {
+            let radius = self.corner_radius_px.get().max(0.0);
+            self.corner_radius_px.set(-1.0);
+            self.set_corner_radius(radius);
+            let refraction = self.refraction_strength.get();
+            if refraction > 0.001 {
+                let rebuilt = super::liquid_lens::LensDisplacementSurface::create(
+                    &self.compositor,
+                    &self.d3d_device,
+                    &self.d3d_context,
+                    self.width,
+                    self.height,
+                    radius,
+                )
+                .ok();
+                *self.lens.borrow_mut() = rebuilt;
+                let guard = self.lens.borrow();
+                if let Ok(brush) = backdrop_material_brush(
+                    &self.compositor,
+                    self.blur_sigma.get(),
+                    refraction,
+                    guard.as_ref().map(|l| &l.brush),
+                ) {
+                    let _ = self.backdrop.SetBrush(&brush);
+                }
             }
         }
+        let prev_shadow = self.shadow_config.get();
+        if prev_shadow.is_some() {
+            *self.shadow_mask.borrow_mut() = None;
+            self.shadow_config.set(None);
+            self.set_shadow(prev_shadow);
+        }
         let (offset_y, scale, opacity) = self.last_motion.get();
+        let base = self.base_offset.get();
         let _ = self.root.SetCenterPoint(Vector3 {
             x: self.width as f32 * 0.5,
             y: self.height as f32 * 0.5,
             z: 0.0,
         });
-        let _ = self.root.SetOffset(Vector3 {
-            x: 0.0,
-            y: offset_y,
-            z: 0.0,
-        });
-        let _ = self.root.SetScale(Vector3 {
-            x: scale,
-            y: scale,
-            z: 1.0,
-        });
-        let _ = self.root.SetOpacity(opacity);
+        if !self.compositor_animating.get() {
+            let _ = self.root.SetOffset(Vector3 {
+                x: base.0,
+                y: base.1 + offset_y,
+                z: 0.0,
+            });
+            let _ = self.root.SetScale(Vector3 {
+                x: scale,
+                y: scale,
+                z: 1.0,
+            });
+            let _ = self.root.SetOpacity(opacity);
+        }
         self.last_motion.set((offset_y, scale, opacity));
     }
 
     pub(super) fn set_motion(&self, offset_y: f32, scale: f32, opacity: f32) {
+        if self.compositor_animating.get() {
+            return;
+        }
         let opacity = opacity.clamp(0.0, 1.0);
         let (prev_y, prev_scale, prev_opacity) = self.last_motion.get();
         if (prev_y - offset_y).abs() <= 0.05
@@ -519,14 +484,15 @@ impl WindowsCompositionSurface {
         {
             return;
         }
+        let base = self.base_offset.get();
         let _ = self.root.SetCenterPoint(Vector3 {
             x: self.width as f32 * 0.5,
             y: self.height as f32 * 0.5,
             z: 0.0,
         });
         let _ = self.root.SetOffset(Vector3 {
-            x: 0.0,
-            y: offset_y,
+            x: base.0,
+            y: base.1 + offset_y,
             z: 0.0,
         });
         let _ = self.root.SetScale(Vector3 {
@@ -614,57 +580,4 @@ fn enable_downlevel_acrylic_backdrop(hwnd: HWND) {
     // SAFETY: Both pointers reference stack values that live through the call
     // and hwnd belongs to this UI thread.
     let _ = unsafe { set_attribute(hwnd, &mut data) };
-}
-
-fn backdrop_material_brush(
-    compositor: &Compositor,
-    sigma: f32,
-    refraction: f32,
-    displacement_brush: Option<&windows::UI::Composition::CompositionSurfaceBrush>,
-) -> Result<CompositionBrush> {
-    let host_backdrop: CompositionBackdropBrush = compositor.CreateHostBackdropBrush()?;
-    // True zero-blur clear glass: bind the live host backdrop directly.
-    if sigma <= 0.05 && refraction <= 0.001 {
-        return host_backdrop.cast();
-    }
-    let source_parameter = CompositionEffectSourceParameter::Create(&HSTRING::from("source"))?;
-    let source: IGraphicsEffectSource = source_parameter.cast()?;
-    let use_lens = refraction > 0.001 && displacement_brush.is_some();
-    // Liquid Glass stays crystal clear in the center with a light watery blur;
-    // Acrylic uses stronger Gaussian frosting.
-    let blur_sigma = if use_lens {
-        (sigma.max(0.0) * 0.08).clamp(1.5, 4.5)
-    } else {
-        (sigma.max(0.0) * 0.25).max(0.01)
-    };
-    let gaussian_effect = BackdropBlurEffect {
-        name: Mutex::new(HSTRING::from("GaussianBlurEffect")),
-        source: Mutex::new(Some(EffectSourcePointer::new(source))),
-        sigma: blur_sigma,
-    };
-    let gaussian_graph: IGraphicsEffect = gaussian_effect.into();
-    let graphics_effect = if use_lens {
-        let gaussian_source: IGraphicsEffectSource = gaussian_graph.cast()?;
-        let disp_param = CompositionEffectSourceParameter::Create(&HSTRING::from("displacement"))?;
-        let disp_source: IGraphicsEffectSource = disp_param.cast()?;
-        let displacement: IGraphicsEffect = LiquidDisplacementEffect {
-            name: Mutex::new(HSTRING::from("LiquidDisplacement")),
-            sources: Mutex::new([
-                Some(EffectSourcePointer::new(gaussian_source)),
-                Some(EffectSourcePointer::new(disp_source)),
-            ]),
-            scale: (refraction * 38.0).clamp(0.0, 76.0),
-        }
-        .into();
-        displacement
-    } else {
-        gaussian_graph
-    };
-    let factory = compositor.CreateEffectFactory(&graphics_effect)?;
-    let brush = factory.CreateBrush()?;
-    brush.SetSourceParameter(&HSTRING::from("source"), &host_backdrop)?;
-    if use_lens && let Some(disp) = displacement_brush {
-        brush.SetSourceParameter(&HSTRING::from("displacement"), disp)?;
-    }
-    brush.cast()
 }

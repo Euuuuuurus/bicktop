@@ -29,6 +29,8 @@ use windows::core::{Error, HRESULT, Interface, Result};
 
 use crate::render::Frame;
 
+mod backdrop_effects;
+pub(crate) mod compositor_motion;
 mod d2d_gpu;
 mod liquid_lens;
 mod windows_composition;
@@ -55,7 +57,7 @@ impl Strategy {
 
 enum Surface {
     WindowsComposition {
-        surface: windows_composition::WindowsCompositionSurface,
+        surface: Box<windows_composition::WindowsCompositionSurface>,
     },
     DirectComposition {
         // The target and visual must remain alive for as long as the swap
@@ -157,38 +159,30 @@ impl Presenter {
         let height = height.max(1);
         let (device, context) =
             create_device().map_err(|error| format!("D3D11 初始化失败：{error}"))?;
-        if let Some((sigma, refraction, corner_radius_px)) = material {
-            match create_composition_swap_chain(&device, width, height).and_then(
-                |(swap_chain, waitable)| {
-                    windows_composition::WindowsCompositionSurface::new(
-                        hwnd,
-                        &device,
-                        &context,
-                        swap_chain,
-                        width,
-                        height,
-                        sigma,
-                        refraction,
-                        corner_radius_px,
-                    )
-                    .map(|surface| (surface, waitable))
-                },
-            ) {
-                Ok((surface, waitable)) => {
-                    return Ok(Self::assemble(
-                        device,
-                        context,
-                        Surface::WindowsComposition { surface },
-                        width,
-                        height,
-                        Strategy::WindowsComposition,
-                        waitable,
-                    ));
-                }
-                Err(error) => {
-                    eprintln!("Windows Composition backdrop unavailable: {error}");
-                    crate::logging::event("backdrop.composition.fallback", &[]);
-                }
+        match create_composition_swap_chain(&device, width, height).and_then(
+            |(swap_chain, waitable)| {
+                windows_composition::WindowsCompositionSurface::new(
+                    hwnd, &device, &context, swap_chain, width, height, material,
+                )
+                .map(|surface| (surface, waitable))
+            },
+        ) {
+            Ok((surface, waitable)) => {
+                return Ok(Self::assemble(
+                    device,
+                    context,
+                    Surface::WindowsComposition {
+                        surface: Box::new(surface),
+                    },
+                    width,
+                    height,
+                    Strategy::WindowsComposition,
+                    waitable,
+                ));
+            }
+            Err(error) => {
+                eprintln!("Windows Composition backdrop unavailable: {error}");
+                crate::logging::event("backdrop.composition.fallback", &[]);
             }
         }
         let (dcomp_device, target, visual, swap_chain, waitable) =
@@ -322,8 +316,55 @@ impl Presenter {
     }
 
     #[must_use]
-    pub const fn supports_live_backdrop(&self) -> bool {
-        matches!(self.strategy, Strategy::WindowsComposition)
+    pub fn supports_live_backdrop(&self) -> bool {
+        matches!(&self.surface, Surface::WindowsComposition { surface } if surface.has_live_backdrop())
+    }
+
+    #[must_use]
+    pub fn supports_compositor_motion(&self) -> bool {
+        matches!(self.surface, Surface::WindowsComposition { .. })
+    }
+
+    #[must_use]
+    pub fn uses_composition_shadow(&self) -> bool {
+        matches!(self.surface, Surface::WindowsComposition { .. })
+    }
+
+    pub fn set_base_offset(&self, left: f32, top: f32) {
+        if let Surface::WindowsComposition { surface } = &self.surface {
+            surface.set_base_offset(left, top);
+        }
+    }
+
+    pub fn set_composition_shadow(&self, shadow: Option<compositor_motion::ShadowConfig>) {
+        if let Surface::WindowsComposition { surface } = &self.surface {
+            surface.set_shadow(shadow);
+        }
+    }
+
+    pub fn set_backdrop_mode(&self, material: Option<(f32, f32, f32)>) {
+        if let Surface::WindowsComposition { surface } = &self.surface {
+            surface.set_backdrop_mode(material);
+        }
+    }
+
+    pub fn start_compositor_motion(
+        &self,
+        params: compositor_motion::CompositorMotionParams,
+        notify_hwnd: HWND,
+        generation: usize,
+    ) -> bool {
+        if let Surface::WindowsComposition { surface } = &self.surface {
+            surface.start_compositor_motion(params, notify_hwnd, generation)
+        } else {
+            false
+        }
+    }
+
+    pub fn stop_compositor_motion(&self, motion: crate::render::BackdropMotion) {
+        if let Surface::WindowsComposition { surface } = &self.surface {
+            surface.stop_compositor_motion(motion.offset_y, motion.scale, motion.opacity);
+        }
     }
 
     pub fn set_backdrop_material(
@@ -333,7 +374,7 @@ impl Presenter {
         corner_radius_px: f32,
     ) {
         if let Surface::WindowsComposition { surface } = &self.surface {
-            surface.set_material(blur_sigma, refraction_strength, corner_radius_px);
+            surface.set_backdrop_mode(Some((blur_sigma, refraction_strength, corner_radius_px)));
         }
     }
 
@@ -381,7 +422,9 @@ impl Presenter {
                 return Err(PresentError::Other(msg));
             }
         };
-        if let Surface::WindowsComposition { surface } = &self.surface {
+        if let Surface::WindowsComposition { surface } = &self.surface
+            && !surface.is_compositor_animating()
+        {
             surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
         }
         let hr = unsafe { swap_chain.Present(u32::from(vsync), DXGI_PRESENT(0)) };

@@ -228,6 +228,9 @@ fn test_app_with_paths(board: TileBoard, settings_path: PathBuf, tiles_path: Pat
         tile_folder_expand_duration_ms: 0,
         pending_high_surrogate: None,
         motion_surface_clean: false,
+        start_window_insets: (0, 0, 0, 0),
+        compositor_motion_active: false,
+        compositor_motion_generation: 0,
         window_presenter: None,
     }
 }

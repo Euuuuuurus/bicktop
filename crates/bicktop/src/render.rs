@@ -253,7 +253,9 @@ struct IconDraw<'a> {
 }
 
 pub(crate) use cache::RenderResources;
-pub(crate) use model::{build_live_model, draw_model_to_target};
+pub(crate) use model::{
+    build_live_model, draw_model_to_target, end_motion_for_close, start_motion_at_zero,
+};
 pub(crate) struct RenderModel<'a> {
     pub(crate) width: u32,
     pub(crate) height: u32,

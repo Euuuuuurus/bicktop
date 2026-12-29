@@ -640,10 +640,10 @@ impl App {
     }
 
     /// True while any background animation, pending long press, live drag, or
-    /// settle transition needs a 16 ms repaint timer.
+    /// settle transition needs a continuous frame repaint loop.
     #[must_use]
     pub fn needs_continuous_frames(&self) -> bool {
-        self.animation_active()
+        (self.animation_active() && !self.compositor_motion_active)
             || self.tile_folder_expand_elapsed_ms < self.tile_folder_expand_duration_ms
             || self.needs_icon_animation()
             || self.pressed.is_some()

@@ -256,16 +256,7 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
                 .with(|s| s.borrow().icon_geom)
                 .unwrap_or_else(|| fallback_icon_geometry(rect, tray_rect));
             let patch = if !hovered && !pressed {
-                let pill = pill_bounds_for(existing_geom, width as u32, height as u32);
-                let fresh = capture_screen_rect_bgra(rect).and_then(|buf| {
-                    build_seamless_backdrop(&buf, width as u32, height as u32, existing_geom, pill)
-                });
-                if let Some(p) = fresh {
-                    HOST.with(|s| s.borrow_mut().cached_backdrop = Some(p.clone()));
-                    Some(p)
-                } else {
-                    HOST.with(|s| s.borrow().cached_backdrop.clone())
-                }
+                HOST.with(|s| s.borrow().cached_backdrop.clone())
             } else {
                 HOST.with(|s| s.borrow().cached_backdrop.clone())
             };
@@ -322,19 +313,21 @@ pub(super) fn sync_taskbar_host(main_hwnd: HWND, settings: &Settings) {
             backdrop_patch.as_ref().map(|p| p.bgra.as_slice()),
         );
     }
-    unsafe {
-        let _ = SetWindowPos(
-            overlay,
-            Some(HWND_TOPMOST),
-            rect.left,
-            rect.top,
-            width,
-            height,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-        let _ = ShowWindow(overlay, SW_SHOWNOACTIVATE);
+    if !overlay_visible || rect_changed || prev_spec != Some(spec) {
+        unsafe {
+            let _ = SetWindowPos(
+                overlay,
+                Some(HWND_TOPMOST),
+                rect.left,
+                rect.top,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            let _ = ShowWindow(overlay, SW_SHOWNOACTIVATE);
+        }
+        HOST.with(|s| s.borrow_mut().overlay_visible = true);
     }
-    HOST.with(|s| s.borrow_mut().overlay_visible = true);
 }
 
 pub(super) fn destroy_taskbar_host() {
@@ -386,8 +379,10 @@ fn hide_native_start_hwnd(start_hwnd: isize) -> bool {
     }
     let hwnd = HWND(start_hwnd as *mut c_void);
     if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+        if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
         }
         HOST.with(|slot| slot.borrow_mut().hidden_start_hwnd = start_hwnd);
         return true;
