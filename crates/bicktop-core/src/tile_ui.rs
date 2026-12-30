@@ -1155,6 +1155,41 @@ pub fn resolve_free_drag_target_with_options(
         }
     }
 
+    const NEW_GROUP_RIGHT_MARGIN_DIP: f32 = 64.0;
+    const NEW_GROUP_BELOW_MARGIN_DIP: f32 = 220.0;
+
+    let source_group_count = board
+        .tiles
+        .iter()
+        .filter(|t| t.group == source_tile.group)
+        .count();
+    let can_create_new_group = source_group_count > 1 && !layout.groups.is_empty();
+
+    // Collect distinct occupied waterfall columns and find the shortest column
+    // (where `pack_grouped` places a newly appended group).
+    let mut col_stats: Vec<(f32, f32)> = Vec::new(); // (header_x, bottom_y)
+    let mut max_right = f32::NEG_INFINITY;
+    for g in &layout.groups {
+        let g_bottom = if g.collapsed {
+            g.header_rect.y + g.header_rect.height
+        } else {
+            g.content_bottom.max(g.content_top)
+        } + GROUP_BOTTOM_GAP_DIP;
+        max_right = max_right.max(g.header_rect.x + g.header_rect.width);
+        if let Some((_, existing_bottom)) = col_stats
+            .iter_mut()
+            .find(|(cx, _)| (*cx - g.header_rect.x).abs() <= 1.0)
+        {
+            *existing_bottom = existing_bottom.max(g_bottom);
+        } else {
+            col_stats.push((g.header_rect.x, g_bottom));
+        }
+    }
+    let shortest_col_x = col_stats
+        .iter()
+        .min_by(|(ax, ab), (bx, bb)| ab.total_cmp(bb).then_with(|| ax.total_cmp(bx)))
+        .map(|(x, _)| *x);
+
     let mut column_groups: Vec<&GroupBand> = layout
         .groups
         .iter()
@@ -1164,13 +1199,45 @@ pub fn resolve_free_drag_target_with_options(
         })
         .collect();
     if column_groups.is_empty() {
-        let nearest = nearest_group_index(layout, pointer_x_dip, local_pointer_y)?;
-        let nearest_group = layout.groups.get(nearest)?;
-        let insert_after = pointer_x_dip
-            > nearest_group.header_rect.x + nearest_group.header_rect.width
-            || local_pointer_y
-                > nearest_group.header_rect.y + nearest_group.header_rect.height * 0.5;
-        return Some(DragTarget::new_group(nearest + usize::from(insert_after)));
+        if layout.groups.is_empty() {
+            return None;
+        }
+        let has_empty_column = col_stats.len() < usize::from(layout.group_columns);
+        if can_create_new_group
+            && has_empty_column
+            && pointer_x_dip > max_right + NEW_GROUP_RIGHT_MARGIN_DIP
+        {
+            return Some(DragTarget::new_group(layout.groups.len()));
+        }
+        // In the horizontal gap between columns, left of column 0, or past the
+        // right edge when all columns are occupied: snap to the horizontally
+        // nearest existing column instead of spuriously creating a group.
+        let best_col_x = layout
+            .groups
+            .iter()
+            .min_by(|a, b| {
+                let da = if pointer_x_dip < a.header_rect.x {
+                    a.header_rect.x - pointer_x_dip
+                } else if pointer_x_dip > a.header_rect.x + a.header_rect.width {
+                    pointer_x_dip - (a.header_rect.x + a.header_rect.width)
+                } else {
+                    0.0
+                };
+                let db = if pointer_x_dip < b.header_rect.x {
+                    b.header_rect.x - pointer_x_dip
+                } else if pointer_x_dip > b.header_rect.x + b.header_rect.width {
+                    pointer_x_dip - (b.header_rect.x + b.header_rect.width)
+                } else {
+                    0.0
+                };
+                da.total_cmp(&db)
+            })
+            .map(|g| g.header_rect.x)?;
+        column_groups = layout
+            .groups
+            .iter()
+            .filter(|g| (g.header_rect.x - best_col_x).abs() <= 1.0)
+            .collect();
     }
     column_groups.sort_by(|a, b| a.header_rect.y.total_cmp(&b.header_rect.y));
     let mut picked = column_groups[column_groups.len() - 1];
@@ -1179,6 +1246,25 @@ pub fn resolve_free_drag_target_with_options(
             picked = pair[0];
             break;
         }
+    }
+    let is_bottom_group = column_groups
+        .last()
+        .is_some_and(|last| std::ptr::eq(picked, *last));
+    let picked_bottom = if picked.collapsed {
+        picked.header_rect.y + picked.header_rect.height
+    } else {
+        picked.content_bottom.max(picked.content_top)
+    };
+    let all_cols_used = col_stats.len() >= usize::from(layout.group_columns);
+    let picked_is_shortest_col =
+        shortest_col_x.is_some_and(|sx| (picked.header_rect.x - sx).abs() <= 1.0);
+    if can_create_new_group
+        && all_cols_used
+        && is_bottom_group
+        && picked_is_shortest_col
+        && local_pointer_y > picked_bottom + NEW_GROUP_BELOW_MARGIN_DIP
+    {
+        return Some(DragTarget::new_group(layout.groups.len()));
     }
     if picked.collapsed {
         return Some(DragTarget {
@@ -2810,5 +2896,138 @@ mod tests {
         ));
         assert_eq!(avoid_board.tiles[0].grid_col, Some(2));
         assert_eq!(avoid_board.tiles[1].grid_col, Some(0));
+    }
+
+    #[test]
+    fn free_drag_between_columns_never_creates_spurious_new_group() {
+        let mut board = TileBoard {
+            schema_version: 2,
+            groups: vec![
+                TileGroup {
+                    id: DESKTOP_GROUP_ID.to_owned(),
+                    title: "Col0".to_owned(),
+                    collapsed: false,
+                },
+                TileGroup {
+                    id: "col1".to_owned(),
+                    title: "Col1".to_owned(),
+                    collapsed: false,
+                },
+                TileGroup {
+                    id: "col2".to_owned(),
+                    title: "Col2".to_owned(),
+                    collapsed: false,
+                },
+            ],
+            tiles: vec![],
+        };
+        let make = |id: &str, group: &str, col: u16, row: u16| Tile {
+            id: id.to_owned(),
+            kind: TileSourceKind::File,
+            target: format!(r"C:\{id}.txt"),
+            size: TileSize::Medium,
+            group: group.to_owned(),
+            grid_col: Some(col),
+            grid_row: Some(row),
+            ..Tile::default()
+        };
+        // Col 0 is shorter (1 row), Col 1 and Col 2 are taller (3 rows).
+        board.tiles.push(make("c0a", DESKTOP_GROUP_ID, 0, 0));
+        board.tiles.push(make("c1a", "col1", 0, 0));
+        board.tiles.push(make("c1b", "col1", 0, 4));
+        board.tiles.push(make("c2a", "col2", 0, 0));
+        board.tiles.push(make("c2b", "col2", 0, 4));
+        let source_idx = 3; // c2a in col2 (count > 1)
+
+        // Fit 3 columns with group_units = 6 and tile_gap = 4.0, group_gap = 28.0.
+        let group_w = grid_width_dip_with_gap(6, 4.0);
+        let canvas_w = group_w * 3.0 + 28.0 * 2.0 + 20.0;
+        let layout = pack_grouped_with_metrics(&board, 6, canvas_w, 4.0, 28.0);
+        assert_eq!(layout.group_columns, 3);
+        let col0 = &layout.groups[0];
+        let col1 = &layout.groups[1];
+        let col2 = &layout.groups[2];
+
+        // 1. Horizontal gap between Col 1 and Col 2 must snap to a nearby column, never create a group.
+        let gap_x = (col1.header_rect.x + col1.header_rect.width + col2.header_rect.x) * 0.5;
+        let gap_target = resolve_free_drag_target(
+            &board,
+            &layout,
+            source_idx,
+            gap_x,
+            col2.content_top + 40.0,
+            gap_x,
+            col2.content_top + 40.0,
+            0.0,
+            4.0,
+        )
+        .expect("gap target");
+        assert!(!gap_target.is_new_group());
+        assert!(gap_target.grid_slot.is_some());
+        assert!(gap_target.group_id == "col1" || gap_target.group_id == "col2");
+
+        // 2. Dragging below Col 2 (taller column) must NOT jump a new-group bar to Col 0.
+        let below_c2 = resolve_free_drag_target(
+            &board,
+            &layout,
+            source_idx,
+            col2.header_rect.x + 60.0,
+            col2.content_bottom + 260.0,
+            col2.header_rect.x + 60.0,
+            col2.content_bottom + 260.0,
+            0.0,
+            4.0,
+        )
+        .expect("below col2 target");
+        assert!(!below_c2.is_new_group());
+        assert_eq!(below_c2.group_id, "col2");
+
+        // 3. Dragging far below Col 0 (the shortest column) intentionally creates a new group there.
+        let below_c0 = resolve_free_drag_target(
+            &board,
+            &layout,
+            source_idx,
+            col0.header_rect.x + 60.0,
+            col0.content_bottom + 260.0,
+            col0.header_rect.x + 60.0,
+            col0.content_bottom + 260.0,
+            0.0,
+            4.0,
+        )
+        .expect("below col0 target");
+        assert!(below_c0.is_new_group());
+        assert_eq!(below_c0.target_index, Some(3));
+
+        // 4. Single-group board on wide canvas: dragging > 64 DIP right of Col 0 creates a new column group.
+        let single_board = board_with(&[TileSize::Small; 3]);
+        let wide_layout = pack_grouped_with_metrics(&single_board, 6, canvas_w, 4.0, 28.0);
+        assert!(wide_layout.group_columns >= 2);
+        let c0 = &wide_layout.groups[0];
+        let right_edge_near = resolve_free_drag_target(
+            &single_board,
+            &wide_layout,
+            0,
+            c0.header_rect.x + c0.header_rect.width + 20.0,
+            c0.content_top + 20.0,
+            c0.header_rect.x + c0.header_rect.width + 20.0,
+            c0.content_top + 20.0,
+            0.0,
+            4.0,
+        )
+        .expect("near right edge");
+        assert!(!right_edge_near.is_new_group());
+        let right_edge_far = resolve_free_drag_target(
+            &single_board,
+            &wide_layout,
+            0,
+            c0.header_rect.x + c0.header_rect.width + 90.0,
+            c0.content_top + 20.0,
+            c0.header_rect.x + c0.header_rect.width + 90.0,
+            c0.content_top + 20.0,
+            0.0,
+            4.0,
+        )
+        .expect("far right edge");
+        assert!(right_edge_far.is_new_group());
     }
 }
