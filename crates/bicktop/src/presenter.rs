@@ -35,6 +35,7 @@ mod d2d_gpu;
 mod liquid_gpu;
 pub(crate) mod liquid_lens;
 mod liquid_shader;
+mod mag_capture;
 pub(crate) use liquid_lens::{BackdropMaterial, TileLensRect};
 mod windows_composition;
 
@@ -392,13 +393,13 @@ impl Presenter {
     }
 
     pub fn poll_live_liquid_desktop_changed(&self) -> bool {
-        self.live_liquid.borrow_mut().poll_desktop_changed()
+        self.live_liquid
+            .borrow_mut()
+            .poll_desktop_changed(self.width, self.height)
     }
 
     pub fn release_live_liquid(&self) {
-        self.live_liquid
-            .borrow_mut()
-            .release_duplication_and_affinity();
+        self.live_liquid.borrow_mut().release_live_capture();
     }
 
     pub fn set_motion(&self, motion: crate::render::BackdropMotion) -> bool {

@@ -12,7 +12,7 @@ pub(super) fn set_liquid_live_timer(hwnd: HWND, active: bool) {
     }
     unsafe {
         if active {
-            let _ = SetTimer(Some(hwnd), TIMER_LIQUID_LIVE, 16, None);
+            let _ = SetTimer(Some(hwnd), TIMER_LIQUID_LIVE, 24, None);
         } else {
             let _ = KillTimer(Some(hwnd), TIMER_LIQUID_LIVE);
         }
