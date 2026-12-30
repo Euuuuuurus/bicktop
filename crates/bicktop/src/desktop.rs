@@ -295,7 +295,7 @@ impl DesktopRuntime {
                 .presenter
                 .as_mut()
                 .expect("presenter initialized")
-                .present_live_gpu(&mut model, vsync);
+                .present_live_gpu(&mut model, u32::from(vsync), 24, false);
             match first {
                 Ok(()) => return Ok(()),
                 Err(PresentError::DeviceLost) => {
@@ -305,7 +305,7 @@ impl DesktopRuntime {
                         .presenter
                         .as_mut()
                         .expect("retry presenter initialized")
-                        .present_live_gpu(&mut model, vsync)
+                        .present_live_gpu(&mut model, u32::from(vsync), 24, false)
                         .is_ok()
                     {
                         return Ok(());

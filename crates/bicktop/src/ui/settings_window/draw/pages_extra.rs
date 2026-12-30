@@ -177,6 +177,26 @@ pub(super) fn draw_motion(
             accent_rgb,
         );
     }
+    for mode in bicktop_core::AnimationRefreshMode::ALL {
+        choice(
+            draw,
+            text,
+            layout,
+            settings.animation_refresh_mode == mode,
+            SettingsControlId::AnimationRefreshMode(mode),
+            mode.label(),
+            hovered,
+            pressed,
+            accent_rgb,
+        );
+    }
+    if let Some(rect) = layout.control(SettingsControlId::DeviceAdaptationSummary) {
+        let summary = crate::window::adaptation_summary_text(
+            windows::Win32::Foundation::HWND::default(),
+            settings.animation_refresh_mode,
+        );
+        draw.text(text, &summary, rect, 12.5, WEIGHT_NORMAL, white(0.68));
+    }
     for animation in bicktop_core::StartAnimation::ALL {
         choice(
             draw,

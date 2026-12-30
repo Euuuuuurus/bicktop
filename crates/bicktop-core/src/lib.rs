@@ -68,7 +68,9 @@ pub use navigation::{
     PowerCommand, PowerDispatch, RailItem, RailRect, SearchInputState, TileDefaultAction, ViewMode,
     default_action_for_kind, move_search_selection, rail_item_rect, select_power_command,
 };
-pub use run_mode::{RunMode, StartAnchor, StartAnimation, StartHotkey, clamp_start_size};
+pub use run_mode::{
+    AnimationRefreshMode, RunMode, StartAnchor, StartAnimation, StartHotkey, clamp_start_size,
+};
 pub use search::{
     SEARCH_RECENT_LIMIT, SearchBucket, SearchEntry, SearchGroup, SearchResults,
     compare_recent_times, evaluate_expression, recent_tiles, search_tiles,

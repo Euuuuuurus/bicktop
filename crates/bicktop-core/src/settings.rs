@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::background::{BackgroundEffect, BackgroundFit, BackgroundSource};
 use crate::list_view::ListSortMode;
-use crate::run_mode::{RunMode, StartAnchor, StartAnimation, StartHotkey, clamp_start_size};
+use crate::run_mode::{
+    AnimationRefreshMode, RunMode, StartAnchor, StartAnimation, StartHotkey, clamp_start_size,
+};
 use crate::tile_board::TileSize;
 
 pub use crate::tile_style::{
@@ -407,6 +409,8 @@ pub struct Settings {
     pub start_animation: StartAnimation,
     #[serde(default)]
     pub tile_reveal_mode: TileRevealMode,
+    #[serde(default)]
+    pub animation_refresh_mode: AnimationRefreshMode,
 }
 
 impl Default for Settings {
@@ -438,7 +442,7 @@ impl Default for Settings {
             wallpaper_saturation: DEFAULT_WALLPAPER_SATURATION,
             noise: DEFAULT_NOISE,
             auto_contrast: DEFAULT_AUTO_CONTRAST,
-            background_source: BackgroundSource::Solid,
+            background_source: BackgroundSource::Desktop,
             background_effect: BackgroundEffect::Acrylic,
             background_image_path: String::new(),
             background_fit: BackgroundFit::Fill,
@@ -475,6 +479,7 @@ impl Default for Settings {
             taskbar_start_button_enabled: DEFAULT_TASKBAR_START_BUTTON_ENABLED,
             taskbar_start_style: TaskbarStartStyle::default(),
             tile_reveal_mode: TileRevealMode::default(),
+            animation_refresh_mode: AnimationRefreshMode::default(),
             taskbar_start_color_mode: TaskbarStartColorMode::default(),
             taskbar_start_custom_color: default_taskbar_start_custom_color(),
             taskbar_appearance: TaskbarAppearance::default(),
@@ -1111,6 +1116,11 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> LoadOutcome {
         outcome.settings.tile_reveal_mode,
         TileRevealMode
     );
+    field!(
+        "animation_refresh_mode",
+        outcome.settings.animation_refresh_mode,
+        AnimationRefreshMode
+    );
 
     // V3 exposed neither motion preference in settings, so a persisted
     // reduce_motion=true was an invisible trap that disabled every timeline.
@@ -1225,7 +1235,7 @@ mod tests {
         assert_eq!(settings.background_effect, BackgroundEffect::Acrylic);
         assert!(!settings.start_fullscreen);
         assert!(settings.start_win_key_enabled);
-        assert_eq!(settings.background_source, BackgroundSource::Solid);
+        assert_eq!(settings.background_source, BackgroundSource::Desktop);
         assert_eq!(settings.background_solid_color.hex(), "#14181F");
         assert_eq!(settings.panel_radius_dip, 12.0);
         assert_eq!(settings.background_transparency, 0.40);
@@ -1233,6 +1243,25 @@ mod tests {
         assert_eq!(settings.refraction_strength, 1.0);
         assert_eq!(RunMode::ALL.len(), 2);
         assert_eq!(BackgroundEffect::ALL.len(), 3);
+    }
+
+    #[test]
+    fn animation_refresh_mode_defaults_to_auto_and_round_trips() {
+        let missing = parse_settings_bytes(br#"{"schema_version":4}"#);
+        assert_eq!(
+            missing.settings.animation_refresh_mode,
+            AnimationRefreshMode::Auto
+        );
+        for mode in AnimationRefreshMode::ALL {
+            let s = Settings {
+                animation_refresh_mode: mode,
+                ..Settings::default()
+            };
+            let bytes = serde_json::to_vec(&s).expect("serialize settings");
+            let parsed = parse_settings_bytes(&bytes);
+            assert_eq!(parsed.settings.animation_refresh_mode, mode);
+            assert!(parsed.field_errors.is_empty());
+        }
     }
 
     #[test]

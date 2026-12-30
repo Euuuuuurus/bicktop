@@ -135,12 +135,20 @@ impl WallpaperCache {
             self.source = Some(source);
             return Ok(false);
         }
-        let downsampled = self
-            .decoded
-            .as_ref()
-            .expect("decoded wallpaper")
-            .downsample(2);
-        let background = render_background(runtime, &downsampled, settings, viewport, 2)?;
+        let divisor = if settings.run_mode == RunMode::Desktop {
+            1
+        } else {
+            2
+        };
+        let downsampled = if divisor == 1 {
+            self.decoded.as_ref().expect("decoded wallpaper").clone()
+        } else {
+            self.decoded
+                .as_ref()
+                .expect("decoded wallpaper")
+                .downsample(divisor)
+        };
+        let background = render_background(runtime, &downsampled, settings, viewport, divisor)?;
         self.source = Some(source);
         self.key = Some(key);
         self.rendered = Some(background);

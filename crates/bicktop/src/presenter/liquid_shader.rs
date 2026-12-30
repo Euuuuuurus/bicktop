@@ -126,7 +126,7 @@ float3 sampleDesktop9(float2 uv, float blurPx) {
 
 // 6-band physical spectral dispersion with RGB weights summing strictly to (1,1,1)
 // so neutral whites stay clean while high-contrast edges split into rich rainbow caustics.
-float3 sampleSpectral(float2 basePos, float2 offsetPx, float spread, float blurPx) {
+float3 sampleSpectral(float2 basePos, float2 offsetPx, float spread, float blurPx, bool fastSpectral) {
     static const float shifts[6] = { -1.00, -0.58, -0.14, 0.30, 0.72, 1.12 };
     static const float3 weights[6] = {
         float3(0.42, 0.02, 0.00), // Red
@@ -141,7 +141,11 @@ float3 sampleSpectral(float2 basePos, float2 offsetPx, float spread, float blurP
     [unroll]
     for (int i = 0; i < 6; ++i) {
         float2 uv = (basePos + offsetPx * (1.0 + shifts[i] * spread) - monitorInfo.xy) / monSize;
-        acc += sampleDesktop5(uv, blurPx) * weights[i];
+        if (fastSpectral) {
+            acc += desktopTex.SampleLevel(linearSamp, clamp(uv, 0.0005, 0.9995), 0).rgb * weights[i];
+        } else {
+            acc += sampleDesktop5(uv, blurPx) * weights[i];
+        }
     }
     return acc;
 }
@@ -245,11 +249,12 @@ float4 ps_main(VSOut input) : SV_Target {
     float spread = clamp(activeDispersion * 0.14, 0.0, 1.65);
 
     float3 col;
+    bool fastSpectral = optical2.w > 0.5;
     if (spread > 0.005 && activeDeflectPx > 0.25) {
-        col = sampleSpectral(screenPos, offsetPx, spread, activeBlur);
+        col = sampleSpectral(screenPos, offsetPx, spread, activeBlur, fastSpectral);
     } else {
         float2 uvG = (screenPos + offsetPx - monitorInfo.xy) / monSize;
-        col = sampleDesktop9(uvG, activeBlur);
+        col = fastSpectral ? sampleDesktop5(uvG, activeBlur) : sampleDesktop9(uvG, activeBlur);
     }
 
     // 4. Subtle crystal tint wash.

@@ -2,6 +2,19 @@ use super::*;
 use bicktop_core::{DEFAULT_TINT_COLOR, parse_hex_color};
 
 #[test]
+fn transcoded_wallpaper_fallback_finds_windows_themes_file() {
+    let base = std::env::temp_dir().join(format!("bicktop-transcoded-test-{}", std::process::id()));
+    let themes = base.join("Microsoft").join("Windows").join("Themes");
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(transcoded_wallpaper_fallback_in(&base).is_none());
+    std::fs::create_dir_all(&themes).expect("create themes dir");
+    let fallback = themes.join("TranscodedWallpaper");
+    std::fs::write(&fallback, b"fake-jpeg").expect("write fallback");
+    assert_eq!(transcoded_wallpaper_fallback_in(&base), Some(fallback));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn synthetic_desktop_is_opaque_deterministic_and_has_sharp_edges() {
     let first = synthetic_desktop(7, 160, 90);
     let second = synthetic_desktop(7, 160, 90);

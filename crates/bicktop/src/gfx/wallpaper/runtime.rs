@@ -91,7 +91,11 @@ impl WallpaperRuntime {
         let source = crop_panel(decoded, panel, width, height);
         self.liquid_fallback
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        let effect = settings.background_effect;
+        let effect = if settings.run_mode == bicktop_core::RunMode::Desktop {
+            BackgroundEffect::Custom
+        } else {
+            settings.background_effect
+        };
         let (mut sigma, factor, saturation_scale) = effect_render_parameters(effect, spec.sigma);
         if effect == BackgroundEffect::Liquid {
             sigma *= spec.pixel_scale.max(0.0);

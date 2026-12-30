@@ -438,6 +438,10 @@ impl SettingsWindowState {
                 self.settings.tile_reveal_mode = mode;
                 self.save_and_notify();
             }
+            SettingsControlId::AnimationRefreshMode(mode) => {
+                self.settings.animation_refresh_mode = mode;
+                self.save_and_notify();
+            }
             SettingsControlId::StartAnimation(animation) => {
                 self.settings.start_animation = animation;
                 self.save_and_notify();

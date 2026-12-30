@@ -396,7 +396,7 @@ pub(super) fn finish_start_exit_if_ready(hwnd: HWND, app: &mut App) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
-        set_liquid_live_timer(hwnd, false);
+        set_liquid_live_timer(hwnd, false, 0);
         if let Some(presenter) = app.window_presenter.as_ref() {
             presenter.release_live_liquid();
         }

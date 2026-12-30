@@ -574,6 +574,9 @@ impl App {
     }
 
     pub(super) fn advance_folder_list_smooth_scroll(&mut self, delta_ms: f32) -> bool {
+        if self.folder_list_scroll.is_empty() && self.folder_list_scroll_targets.is_empty() {
+            return false;
+        }
         let layouts = self.folder_list_layouts();
         let scale = self.animation_scale();
         let mut changed = false;
@@ -637,6 +640,14 @@ impl App {
             let opacity = self.folder_scrollbar_opacity(key);
             opacity > 0.0 && opacity < 1.0
         })
+    }
+
+    #[must_use]
+    pub fn is_scrolling_active(&self) -> bool {
+        smooth_scroll_is_active(self.scroll_dip, self.scroll_target_dip)
+            || smooth_scroll_is_active(self.list_scroll_dip, self.list_scroll_target_dip)
+            || self.dragging_canvas_scrollbar.is_some()
+            || self.dragging_folder_scrollbar.is_some()
     }
 
     /// True while any background animation, pending long press, live drag, or

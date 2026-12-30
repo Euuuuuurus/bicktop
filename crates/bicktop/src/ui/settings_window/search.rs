@@ -126,6 +126,11 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::Motion,
     },
     SettingsSearchItem {
+        title: "动画刷新率与设备适配",
+        keywords: "刷新率 帧率 fps hz 60 120 省电 显卡 设备 适配 refresh rate",
+        page: SettingsPage::Motion,
+    },
+    SettingsSearchItem {
         title: "开始菜单动画与预览",
         keywords: "start animation slide fade scale spring 滑入 淡入 缩放 弹性 预览",
         page: SettingsPage::Motion,

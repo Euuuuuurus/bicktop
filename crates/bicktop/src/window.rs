@@ -68,7 +68,7 @@ const TIMER_SPARSE: usize = 5;
 const TIMER_SETTINGS_WATCH: usize = 6;
 const TIMER_COMPOSITOR_GUARD: usize = 8;
 const TIMER_LIQUID_LIVE: usize = 9;
-const ANIMATION_FRAME_MS: u32 = 8;
+const WM_POWERBROADCAST_MSG: u32 = 0x0218;
 const MIN_TIMER_INTERVAL_MS: u32 = 1;
 const MAX_TIMER_INTERVAL_MS: u32 = 60_000;
 const SPARSE_RESCHEDULE_SLACK: Duration = Duration::from_millis(2);
@@ -90,6 +90,7 @@ thread_local! {
 
 mod bootstrap;
 pub use bootstrap::run;
+pub(crate) use pacing::adaptation_summary_text;
 
 mod geometry;
 use geometry::*;
@@ -281,15 +282,22 @@ unsafe extern "system" fn window_proc(
             on_compositor_motion_completed(hwnd, app, None);
             LRESULT(0)
         }
+        WM_POWERBROADCAST_MSG => {
+            sync_animation_timers(hwnd, app);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_LIQUID_LIVE => {
             if !is_live_liquid_glass_active(app) || app.needs_continuous_frames() {
-                set_liquid_live_timer(hwnd, false);
+                set_liquid_live_timer(hwnd, false, 0);
                 return LRESULT(0);
             }
+            let poll_ms = u64::from(
+                current_adaptation(hwnd, app.settings.animation_refresh_mode).liquid_live_poll_ms,
+            );
             if app
                 .window_presenter
                 .as_ref()
-                .is_some_and(Presenter::poll_live_liquid_desktop_changed)
+                .is_some_and(|p| p.poll_live_liquid_desktop_changed(poll_ms))
             {
                 render_current_frame(hwnd, app);
             }
@@ -489,7 +497,9 @@ unsafe extern "system" fn window_proc(
                 app.pointer_y = py;
                 if app.on_wheel(px, py, delta) {
                     sync_animation_timers(hwnd, app);
-                    invalidate(hwnd);
+                    if waitable_vsync_handle(app).is_none() {
+                        invalidate(hwnd);
+                    }
                 }
             }
             LRESULT(0)

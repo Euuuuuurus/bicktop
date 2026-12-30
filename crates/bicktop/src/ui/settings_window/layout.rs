@@ -1,10 +1,10 @@
 use bicktop_core::{
-    BackgroundEffect, BackgroundFit, BackgroundSource, LIST_SORT_MODES, ListSortMode, RunMode,
-    SETTINGS_BACKGROUND_COLOR_PRESETS, SETTINGS_COLOR_SWATCH_DIP, SETTINGS_NAV_WIDTH_DIP,
-    SETTINGS_SWITCH_HEIGHT_DIP, SETTINGS_SWITCH_WIDTH_DIP, SETTINGS_THEME_COLOR_PRESETS,
-    SETTINGS_TINT_COLOR_PRESETS, Settings, StartAnchor, StartAnimation, StartHotkey,
-    TaskbarAppearance, TaskbarStartColorMode, TaskbarStartStyle, TileRevealMode, TileSize,
-    WindowShadowLevel,
+    AnimationRefreshMode, BackgroundEffect, BackgroundFit, BackgroundSource, LIST_SORT_MODES,
+    ListSortMode, RunMode, SETTINGS_BACKGROUND_COLOR_PRESETS, SETTINGS_COLOR_SWATCH_DIP,
+    SETTINGS_NAV_WIDTH_DIP, SETTINGS_SWITCH_HEIGHT_DIP, SETTINGS_SWITCH_WIDTH_DIP,
+    SETTINGS_THEME_COLOR_PRESETS, SETTINGS_TINT_COLOR_PRESETS, Settings, StartAnchor,
+    StartAnimation, StartHotkey, TaskbarAppearance, TaskbarStartColorMode, TaskbarStartStyle,
+    TileRevealMode, TileSize, WindowShadowLevel,
 };
 
 const PAGE_MARGIN_DIP: f32 = 32.0;
@@ -147,6 +147,8 @@ pub enum SettingsControlId {
     TaskbarStartSwatch(usize),
     TaskbarAppearance(TaskbarAppearance),
     TileRevealMode(TileRevealMode),
+    AnimationRefreshMode(AnimationRefreshMode),
+    DeviceAdaptationSummary,
     StartHotkey(StartHotkey),
     StartFullscreenSwitch,
     StartWidthSlider,

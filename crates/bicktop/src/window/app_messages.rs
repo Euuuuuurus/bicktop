@@ -6,7 +6,9 @@ pub(super) fn dispatch_app_message(hwnd: HWND, app: &mut App, message: u32) -> O
     match message {
         WM_APP_REDRAW => {
             REDRAW_PENDING.store(false, std::sync::atomic::Ordering::Release);
-            render_animation_frame(hwnd, app);
+            if waitable_vsync_handle(app).is_none() || !app.needs_continuous_frames() {
+                render_animation_frame(hwnd, app);
+            }
         }
         WM_APP_START_TOGGLE => {
             if app.run_mode == bicktop_core::RunMode::Start {

@@ -666,7 +666,12 @@ impl App {
             self.scroll_dip = next;
         }
         self.scrollbar_idle_ms = 0;
-        self.refresh_visible_folder_snapshots();
+        let has_preview_folders = self.tile_board.tiles.iter().any(|t| {
+            t.kind == TileSourceKind::Folder && matches!(t.size, TileSize::Large | TileSize::Wide)
+        });
+        if has_preview_folders {
+            self.refresh_visible_folder_snapshots();
+        }
         changed || (was_hidden && maximum > 0.0)
     }
 

@@ -141,6 +141,7 @@ impl LiveLiquidGlassRenderer {
         panel_insets: (i32, i32),
         width: u32,
         height: u32,
+        min_interval_ms: u64,
     ) -> bool {
         let Some(cap_rect) =
             MagBackdropCapturer::compute_capture_rect(hwnd, panel_insets, width, height)
@@ -150,7 +151,7 @@ impl LiveLiquidGlassRenderer {
         let Ok(capturer) = self.ensure_capturer(hwnd) else {
             return false;
         };
-        match capturer.capture_region(cap_rect, 20) {
+        match capturer.capture_region(cap_rect, min_interval_ms.max(16)) {
             Ok((true, true)) => {
                 self.capture_rect = cap_rect;
                 self.pending_upload = true;
@@ -170,6 +171,8 @@ impl LiveLiquidGlassRenderer {
         height: u32,
         material: &BackdropMaterial,
         motion: BackdropMotion,
+        min_capture_interval_ms: u64,
+        fast_spectral: bool,
     ) -> Result<bool, String> {
         let Some(cap_rect) =
             MagBackdropCapturer::compute_capture_rect(hwnd, panel_insets, width, height)
@@ -177,7 +180,8 @@ impl LiveLiquidGlassRenderer {
             return Ok(false);
         };
         let capturer = self.ensure_capturer(hwnd)?;
-        let (has_frame, changed) = capturer.capture_region(cap_rect, 16)?;
+        let (has_frame, changed) =
+            capturer.capture_region(cap_rect, min_capture_interval_ms.max(16))?;
         if !has_frame {
             return Ok(false);
         }
@@ -224,7 +228,7 @@ impl LiveLiquidGlassRenderer {
                 material.blur_sigma.max(0.0),
                 material.glare_intensity.max(0.0),
                 tile_count as f32,
-                0.0,
+                if fast_spectral { 1.0 } else { 0.0 },
             ],
             tint_color: [
                 material.tint_rgb[0],
@@ -383,12 +387,23 @@ impl LiveLiquidState {
         }
     }
 
-    pub(super) fn poll_desktop_changed(&mut self, width: u32, height: u32) -> bool {
+    pub(super) fn poll_desktop_changed(
+        &mut self,
+        width: u32,
+        height: u32,
+        min_interval_ms: u64,
+    ) -> bool {
         if self.init_failed || self.material.as_ref().is_none_or(|m| !m.is_liquid) {
             return false;
         }
         self.renderer.as_mut().is_some_and(|renderer| {
-            renderer.poll_desktop_frame_changed(self.hwnd, self.panel_insets, width, height)
+            renderer.poll_desktop_frame_changed(
+                self.hwnd,
+                self.panel_insets,
+                width,
+                height,
+                min_interval_ms,
+            )
         })
     }
 
@@ -401,6 +416,8 @@ impl LiveLiquidState {
         width: u32,
         height: u32,
         motion: BackdropMotion,
+        min_capture_interval_ms: u64,
+        fast_spectral: bool,
     ) -> bool {
         let Some(material) = self.material.clone() else {
             self.release_live_capture();
@@ -432,6 +449,8 @@ impl LiveLiquidState {
             height,
             &material,
             motion,
+            min_capture_interval_ms,
+            fast_spectral,
         ) {
             Ok(drawn) => drawn,
             Err(err) => {

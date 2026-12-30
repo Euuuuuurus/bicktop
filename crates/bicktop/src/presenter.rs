@@ -392,10 +392,10 @@ impl Presenter {
         self.set_backdrop_mode(Some(material));
     }
 
-    pub fn poll_live_liquid_desktop_changed(&self) -> bool {
+    pub fn poll_live_liquid_desktop_changed(&self, min_interval_ms: u64) -> bool {
         self.live_liquid
             .borrow_mut()
-            .poll_desktop_changed(self.width, self.height)
+            .poll_desktop_changed(self.width, self.height, min_interval_ms)
     }
 
     pub fn release_live_liquid(&self) {
@@ -412,11 +412,13 @@ impl Presenter {
     }
 
     /// Renders directly on GPU into the DXGI swap-chain back buffer and
-    /// presents with optional hardware VSync (`Present(1, 0)`).
+    /// presents with optional hardware VSync (`Present(sync_interval, 0)`).
     pub fn present_live_gpu(
         &mut self,
         model: &mut crate::render::RenderModel<'_>,
-        vsync: bool,
+        sync_interval: u32,
+        min_capture_interval_ms: u64,
+        fast_spectral: bool,
     ) -> std::result::Result<(), PresentError> {
         if model.width != self.width || model.height != self.height {
             return Err(PresentError::Other(
@@ -440,6 +442,8 @@ impl Presenter {
             self.width,
             self.height,
             model_motion,
+            min_capture_interval_ms,
+            fast_spectral,
         );
         if let Surface::WindowsComposition { surface } = &self.surface {
             surface.set_backdrop_hidden_for_gpu_liquid(gpu_liquid_drawn);
@@ -470,7 +474,7 @@ impl Presenter {
         {
             surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
         }
-        let hr = unsafe { swap_chain.Present(u32::from(vsync), DXGI_PRESENT(0)) };
+        let hr = unsafe { swap_chain.Present(sync_interval.min(4), DXGI_PRESENT(0)) };
         if hr.is_ok() || hr == DXGI_STATUS_OCCLUDED {
             Ok(())
         } else {

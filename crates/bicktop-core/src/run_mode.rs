@@ -93,6 +93,30 @@ impl StartAnimation {
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum AnimationRefreshMode {
+    #[default]
+    Auto,
+    Native,
+    Hz120,
+    Hz60,
+}
+
+impl AnimationRefreshMode {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Native, Self::Hz120, Self::Hz60];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "自动适配（跟随屏幕与设备）",
+            Self::Native => "显示器原生刷新率",
+            Self::Hz120 => "上限 120 FPS",
+            Self::Hz60 => "省电 60 FPS",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum StartHotkey {
     #[default]
     CtrlAltSpace,

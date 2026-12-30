@@ -66,6 +66,17 @@ pub(super) fn build_motion(builder: &mut LayoutBuilder) {
     }
     builder.end_group();
 
+    builder.section("刷新率与设备适配");
+    for mode in AnimationRefreshMode::ALL {
+        builder.choice_row(SettingsControlId::AnimationRefreshMode(mode), mode.label());
+    }
+    builder.push_control(
+        SettingsControlId::DeviceAdaptationSummary,
+        DipRect::new(builder.x, builder.y + 4.0, builder.content_width, 24.0),
+    );
+    builder.y += 28.0;
+    builder.end_group();
+
     builder.section("开始菜单动画");
     for animation in StartAnimation::ALL {
         builder.choice_row(

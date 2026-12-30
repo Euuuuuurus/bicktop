@@ -47,7 +47,7 @@ pub(super) fn destroy_application(hwnd: HWND, app: &mut App) {
         let _ = KillTimer(Some(hwnd), TIMER_SETTINGS_WATCH);
         let _ = KillTimer(Some(hwnd), TIMER_LIQUID_LIVE);
     }
-    set_liquid_live_timer(hwnd, false);
+    set_liquid_live_timer(hwnd, false, 0);
     app.timer_animation_running = false;
     set_high_res_timer(false);
     SPARSE_TIMER_DEADLINE.set(None);
@@ -139,6 +139,8 @@ pub(super) fn finalize_hosted_settings_change(hwnd: HWND, app: &mut App) {
         let _ = app.refresh_background(true);
         crate::start_mode::maintain(hwnd, &app.settings);
         sync_start_shadow(hwnd, app);
+    } else {
+        let _ = app.refresh_background(true);
     }
 }
 
@@ -199,8 +201,8 @@ pub(super) fn switch_run_mode(
     }
     app.run_mode = requested;
     app.wallpaper = crate::app::WallpaperCache::default();
-    let _ = app.refresh_background(true);
     app.refresh_metrics();
+    let _ = app.refresh_background(true);
     app.status_is_error = false;
     app.status_text.clear();
     update_diagnostic_title(hwnd, app);

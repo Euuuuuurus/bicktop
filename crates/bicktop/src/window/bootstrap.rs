@@ -158,6 +158,9 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             initial.status_text = format!("无法嵌入桌面，已打开普通窗口：{error}");
             initial.status_is_error = true;
             apply_windowed_window(hwnd);
+        } else {
+            initial.refresh_metrics();
+            let _ = initial.refresh_background(true);
         }
     } else {
         apply_windowed_window(hwnd);

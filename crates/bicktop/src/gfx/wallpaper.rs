@@ -242,15 +242,24 @@ impl DecodedWallpaper {
     }
 }
 
-/// Returns the active desktop wallpaper using `IDesktopWallpaper`,
-/// `SPI_GETDESKWALLPAPER`, then solid-color fallbacks.
+/// Returns the active desktop wallpaper using `IDesktopWallpaper` (all monitors),
+/// `SPI_GETDESKWALLPAPER`, `TranscodedWallpaper`, then solid-color fallbacks.
 #[must_use]
 pub fn desktop_wallpaper_source(desktop_size: PixelSize) -> WallpaperSource {
     let mut warning = None;
-    let mut path = None;
+    let mut path: Option<PathBuf> = None;
     let mut position = WallpaperPosition::Fill;
     let mut raw_position = 4;
     let mut background = RgbColor::new(11, 15, 20);
+
+    let accept_file = |candidate: String| -> Option<PathBuf> {
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let p = PathBuf::from(trimmed);
+        p.is_file().then_some(p)
+    };
 
     // SAFETY: COM is initialized by the UI thread; the class is a static GUID.
     let desktop = unsafe {
@@ -262,17 +271,39 @@ pub fn desktop_wallpaper_source(desktop_size: PixelSize) -> WallpaperSource {
     }
     .ok()
     .map(|wallpaper: IDesktopWallpaper| {
-        // SAFETY: GetWallpaper returns a COM task-allocated string. It is
-        // copied before CoTaskMemFree releases it exactly once.
+        // SAFETY: COM task-allocated strings are copied before CoTaskMemFree.
         unsafe {
             if let Ok(raw) = wallpaper.GetWallpaper(PCWSTR::null())
                 && !raw.0.is_null()
             {
                 let value = raw.to_string().unwrap_or_default();
-                if !value.is_empty() {
-                    path = Some(PathBuf::from(value));
-                }
                 CoTaskMemFree(Some(raw.0.cast::<c_void>()));
+                path = accept_file(value);
+            }
+            if path.is_none()
+                && let Ok(count) = wallpaper.GetMonitorDevicePathCount()
+            {
+                for idx in 0..count {
+                    let Ok(mon_raw) = wallpaper.GetMonitorDevicePathAt(idx) else {
+                        continue;
+                    };
+                    if mon_raw.0.is_null() {
+                        continue;
+                    }
+                    if let Ok(wp_raw) = wallpaper.GetWallpaper(PCWSTR(mon_raw.0))
+                        && !wp_raw.0.is_null()
+                    {
+                        let value = wp_raw.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(wp_raw.0.cast::<c_void>()));
+                        if let Some(found) = accept_file(value) {
+                            path = Some(found);
+                        }
+                    }
+                    CoTaskMemFree(Some(mon_raw.0.cast::<c_void>()));
+                    if path.is_some() {
+                        break;
+                    }
+                }
             }
             if let Ok(value) = wallpaper.GetPosition() {
                 raw_position = value.0;
@@ -285,8 +316,10 @@ pub fn desktop_wallpaper_source(desktop_size: PixelSize) -> WallpaperSource {
         }
     });
 
-    if desktop.is_none() {
-        warning = Some("IDesktopWallpaper 不可用，已回退 SPI_GETDESKWALLPAPER".to_owned());
+    if path.is_none() {
+        if desktop.is_none() {
+            warning = Some("IDesktopWallpaper 不可用，已回退 SPI_GETDESKWALLPAPER".to_owned());
+        }
         let mut buffer = vec![0_u16; 32_768];
         // SAFETY: SystemParametersInfoW writes at most the supplied buffer.
         let spi = unsafe {
@@ -303,11 +336,21 @@ pub fn desktop_wallpaper_source(desktop_size: PixelSize) -> WallpaperSource {
                 .position(|unit| *unit == 0)
                 .unwrap_or(buffer.len());
             if length > 0 {
-                path = Some(PathBuf::from(String::from_utf16_lossy(&buffer[..length])));
+                path = accept_file(String::from_utf16_lossy(&buffer[..length]));
             }
-        } else {
-            warning = Some("无法读取桌面壁纸，已回退纯色背景".to_owned());
         }
+    }
+
+    if path.is_none()
+        && let Some(appdata) = std::env::var_os("APPDATA")
+    {
+        path = transcoded_wallpaper_fallback_in(Path::new(&appdata));
+    }
+
+    if path.is_some() {
+        warning = None;
+    } else if warning.is_none() {
+        warning = Some("无法读取桌面壁纸，已回退纯色背景".to_owned());
     }
 
     let (modified_ns, file_len) = path
@@ -324,6 +367,17 @@ pub fn desktop_wallpaper_source(desktop_size: PixelSize) -> WallpaperSource {
         file_len,
         warning,
     }
+}
+
+pub(crate) fn transcoded_wallpaper_fallback_in(appdata: &Path) -> Option<PathBuf> {
+    let themes = appdata.join("Microsoft").join("Windows").join("Themes");
+    for name in ["TranscodedWallpaper", "TranscodedWallpaper.jpg"] {
+        let candidate = themes.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn file_metadata_key(path: &Path) -> (Option<u128>, Option<u64>) {
