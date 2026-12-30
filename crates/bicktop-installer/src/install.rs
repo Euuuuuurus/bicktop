@@ -27,7 +27,7 @@ const PORTABLE_MARKER: &str = "bicktop.portable";
 const CUSTOM_CONFIG_PATH_MARKER: &str = "bicktop.configpath";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Bicktop";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const CONTEXT_MENU_LABEL: &str = "添加至 Bicktop";
+const CONTEXT_MENU_LABEL: &str = "导入至 Bicktop";
 const EMBEDDED_BICKTOP_EXE: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/embedded_bicktop.bin"));
 const EMBEDDED_TAP_DLL: &[u8] =
@@ -173,6 +173,57 @@ pub fn perform_install(options: &InstallOptions) -> Result<PathBuf, String> {
         let _ = Command::new(&exe_path).current_dir(install_dir).spawn();
     }
 
+    Ok(exe_path)
+}
+
+/// Silently replaces binaries in an existing installation while preserving
+/// all marker files, settings.json, tiles.json, and user data, then relaunches.
+pub fn perform_silent_update(install_dir_override: Option<PathBuf>) -> Result<PathBuf, String> {
+    let install_dir = install_dir_override
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| query_hkcu_string(UNINSTALL_KEY, w!("InstallLocation")).map(PathBuf::from))
+        .unwrap_or_else(default_install_dir);
+    fs::create_dir_all(&install_dir)
+        .map_err(|error| format!("无法创建安装目录 {}：{error}", install_dir.display()))?;
+
+    stop_running_bicktop();
+
+    let exe_path = install_dir.join("bicktop.exe");
+    let mut last_err = String::new();
+    let mut wrote = false;
+    for _ in 0..10 {
+        match write_bicktop_binary(&exe_path) {
+            Ok(()) => {
+                wrote = true;
+                break;
+            }
+            Err(err) => {
+                last_err = err;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+    if !wrote {
+        return Err(last_err);
+    }
+
+    let _ = write_tap_dll(&install_dir.join("bicktop_tap.dll"));
+
+    let uninstaller_path = install_dir.join("bicktop-uninstall.exe");
+    if let Ok(self_exe) = env::current_exe()
+        && self_exe != uninstaller_path
+    {
+        let _ = fs::copy(&self_exe, &uninstaller_path);
+    }
+
+    if query_hkcu_string(UNINSTALL_KEY, w!("InstallLocation")).is_some()
+        && let Ok(key) = create_hkcu_key(UNINSTALL_KEY)
+    {
+        let _ = set_reg_sz(key, w!("DisplayVersion"), env!("CARGO_PKG_VERSION"));
+        let _ = unsafe { RegCloseKey(key) };
+    }
+
+    let _ = Command::new(&exe_path).current_dir(&install_dir).spawn();
     Ok(exe_path)
 }
 
@@ -472,7 +523,7 @@ fn register_uninstall_entry(
     let display_icon = format!("\"{}\",0", exe_path.display());
     let write = (|| {
         set_reg_sz(key, w!("DisplayName"), "Bicktop")?;
-        set_reg_sz(key, w!("DisplayVersion"), "0.1.0")?;
+        set_reg_sz(key, w!("DisplayVersion"), env!("CARGO_PKG_VERSION"))?;
         set_reg_sz(key, w!("Publisher"), "Bicktop")?;
         set_reg_sz(key, w!("InstallLocation"), &install_dir.to_string_lossy())?;
         set_reg_sz(key, w!("DisplayIcon"), &display_icon)?;

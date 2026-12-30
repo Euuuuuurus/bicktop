@@ -99,6 +99,8 @@ pub const DEFAULT_ICON_SCALE: f32 = 1.0;
 pub const ICON_SCALE_LIMITS: (f32, f32) = (0.50, 2.00);
 pub const DEFAULT_TASKBAR_START_BUTTON_ENABLED: bool = false;
 pub const DEFAULT_TASKBAR_START_CUSTOM_COLOR: &str = "#0078D4";
+pub const DEFAULT_AUTO_CHECK_UPDATES: bool = true;
+pub const DEFAULT_SHOW_TUTORIAL_AFTER_UPDATE: bool = true;
 
 /// Entrance animation style for grid tiles.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -396,6 +398,12 @@ pub struct Settings {
     pub icon_scale: f32,
     #[serde(default)]
     pub onboarding_completed: bool,
+    #[serde(default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
+    #[serde(default = "default_show_tutorial_after_update")]
+    pub show_tutorial_after_update: bool,
+    #[serde(default)]
+    pub last_seen_version: String,
     #[serde(default)]
     pub taskbar_start_button_enabled: bool,
     #[serde(default)]
@@ -484,6 +492,9 @@ impl Default for Settings {
             hide_tray_icon: DEFAULT_HIDE_TRAY_ICON,
             icon_scale: DEFAULT_ICON_SCALE,
             onboarding_completed: false,
+            auto_check_updates: DEFAULT_AUTO_CHECK_UPDATES,
+            show_tutorial_after_update: DEFAULT_SHOW_TUTORIAL_AFTER_UPDATE,
+            last_seen_version: String::new(),
             taskbar_start_button_enabled: DEFAULT_TASKBAR_START_BUTTON_ENABLED,
             taskbar_start_style: TaskbarStartStyle::default(),
             tile_reveal_mode: TileRevealMode::default(),
@@ -548,6 +559,12 @@ impl Settings {
         self.noise = sanitize_f32(self.noise, DEFAULT_NOISE, NOISE_LIMITS);
         if self.background_image_path.contains('\0') {
             self.background_image_path.clear();
+        }
+        let trimmed_ver = self.last_seen_version.trim();
+        if trimmed_ver.contains('\0') || trimmed_ver.len() > 32 {
+            self.last_seen_version.clear();
+        } else if trimmed_ver != self.last_seen_version {
+            self.last_seen_version = trimmed_ver.to_owned();
         }
         self.liquid_glass_radius_dip = sanitize_f32(
             self.liquid_glass_radius_dip,
@@ -706,6 +723,14 @@ fn default_tile_glass_glare_intensity() -> f32 {
 
 fn default_tile_glass_tint_opacity() -> f32 {
     DEFAULT_TILE_GLASS_TINT_OPACITY
+}
+
+fn default_auto_check_updates() -> bool {
+    DEFAULT_AUTO_CHECK_UPDATES
+}
+
+fn default_show_tutorial_after_update() -> bool {
+    DEFAULT_SHOW_TUTORIAL_AFTER_UPDATE
 }
 
 fn default_taskbar_start_custom_color() -> RgbColor {
@@ -1103,6 +1128,21 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> LoadOutcome {
         outcome.settings.onboarding_completed = true;
     }
     field!(
+        "auto_check_updates",
+        outcome.settings.auto_check_updates,
+        bool
+    );
+    field!(
+        "show_tutorial_after_update",
+        outcome.settings.show_tutorial_after_update,
+        bool
+    );
+    field!(
+        "last_seen_version",
+        outcome.settings.last_seen_version,
+        String
+    );
+    field!(
         "taskbar_start_button_enabled",
         outcome.settings.taskbar_start_button_enabled,
         bool
@@ -1472,5 +1512,35 @@ mod tests {
                 .iter()
                 .any(|error| error.field == "tile_reveal_mode")
         );
+    }
+
+    #[test]
+    fn update_preferences_round_trip_and_default_safely() {
+        let minimal = parse_settings_bytes(br#"{}"#);
+        assert!(minimal.settings.auto_check_updates);
+        assert!(minimal.settings.show_tutorial_after_update);
+        assert!(minimal.settings.last_seen_version.is_empty());
+
+        let root = std::env::temp_dir().join(format!(
+            "bicktop-update-prefs-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let store = SettingsStore::new(root.join("settings.json"));
+        let settings = Settings {
+            auto_check_updates: false,
+            show_tutorial_after_update: false,
+            last_seen_version: "3.2.0".to_owned(),
+            ..Settings::default()
+        };
+        store.save(&settings).unwrap();
+        let loaded = store.load().unwrap();
+        assert!(!loaded.settings.auto_check_updates);
+        assert!(!loaded.settings.show_tutorial_after_update);
+        assert_eq!(loaded.settings.last_seen_version, "3.2.0");
+        assert!(loaded.field_errors.is_empty());
     }
 }

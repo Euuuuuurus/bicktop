@@ -28,7 +28,7 @@ use windows::core::w;
 
 use install::{
     ConfigMode, InstallOptions, default_appdata_config_dir, default_install_dir, perform_install,
-    perform_uninstall,
+    perform_silent_update, perform_uninstall,
 };
 use ui::{get_text, is_checked, make_control, pick_folder, set_checked, set_text, show_message};
 
@@ -74,6 +74,22 @@ fn main() {
     }
     if args.iter().any(|arg| arg == "--uninstall") {
         run_uninstall_flow();
+        return;
+    }
+    if args.iter().any(|arg| arg == "--update") {
+        let install_dir = args
+            .iter()
+            .position(|arg| arg == "--install-dir")
+            .and_then(|idx| args.get(idx + 1))
+            .map(PathBuf::from);
+        if let Err(error) = perform_silent_update(install_dir) {
+            show_message(
+                "Bicktop 更新",
+                &format!("更新失败：{error}"),
+                MB_ICONERROR | MB_OK,
+            );
+            std::process::exit(1);
+        }
         return;
     }
     if let Err(error) = run_installer_gui() {

@@ -60,6 +60,9 @@ pub const WM_APP_SYNC_USER_START_MENU: u32 = WM_APP + 11;
 pub const WM_APP_OPEN_ONBOARDING: u32 = WM_APP + 12;
 pub const WM_APP_OPEN_SEARCH: u32 = WM_APP + 13;
 pub const WM_APP_SEARCH_INDEX_READY: u32 = WM_APP + 14;
+pub const WM_APP_CHECK_UPDATES: u32 = WM_APP + 15;
+pub const WM_APP_UPDATE_CHECK_DONE: u32 = WM_APP + 16;
+pub const WM_APP_OPEN_CHANGELOG: u32 = WM_APP + 17;
 pub const WM_APP_COMPOSITOR_DONE: u32 = crate::presenter::compositor_motion::WM_APP_COMPOSITOR_DONE;
 const TIMER_MAINTAIN_DESKTOP: usize = 1;
 const TIMER_ANIMATION: usize = 2;
@@ -69,6 +72,7 @@ const TIMER_SPARSE: usize = 5;
 const TIMER_SETTINGS_WATCH: usize = 6;
 const TIMER_COMPOSITOR_GUARD: usize = 8;
 const TIMER_LIQUID_LIVE: usize = 9;
+const TIMER_AUTO_UPDATE: usize = 10;
 const WM_POWERBROADCAST_MSG: u32 = 0x0218;
 const MIN_TIMER_INTERVAL_MS: u32 = 1;
 const MAX_TIMER_INTERVAL_MS: u32 = 60_000;
@@ -281,6 +285,14 @@ unsafe extern "system" fn window_proc(
         }
         WM_TIMER if wparam.0 == TIMER_COMPOSITOR_GUARD => {
             on_compositor_motion_completed(hwnd, app, None);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_AUTO_UPDATE => {
+            // SAFETY: One-shot timer created on this live window.
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_AUTO_UPDATE) };
+            if app.settings.auto_check_updates {
+                crate::updater::start_check_async(hwnd, false);
+            }
             LRESULT(0)
         }
         WM_POWERBROADCAST_MSG => {

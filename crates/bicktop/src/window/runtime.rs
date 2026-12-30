@@ -46,6 +46,7 @@ pub(super) fn destroy_application(hwnd: HWND, app: &mut App) {
         let _ = KillTimer(Some(hwnd), TIMER_SPARSE);
         let _ = KillTimer(Some(hwnd), TIMER_SETTINGS_WATCH);
         let _ = KillTimer(Some(hwnd), TIMER_LIQUID_LIVE);
+        let _ = KillTimer(Some(hwnd), TIMER_AUTO_UPDATE);
     }
     set_liquid_live_timer(hwnd, false, 0);
     app.timer_animation_running = false;

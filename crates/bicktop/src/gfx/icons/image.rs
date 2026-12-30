@@ -42,20 +42,39 @@ pub(super) fn load_with_shell_item(
     // worker, and None requests the default bind context.
     let factory: IShellItemImageFactory =
         unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>) }.ok()?;
-    let flags = shell_image_flags(target, kind);
-    // SAFETY: The shell item factory is live and SIZE contains positive values.
-    let bitmap = unsafe {
-        factory.GetImage(
-            SIZE {
-                cx: i32::from(pixel_size),
-                cy: i32::from(pixel_size),
-            },
-            flags,
-        )
+    let size = SIZE {
+        cx: i32::from(pixel_size),
+        cy: i32::from(pixel_size),
+    };
+    let is_shell_uri = target.len() >= 6 && target[..6].eq_ignore_ascii_case("shell:");
+    let flag_candidates: [SIIGBF; 3] = if is_shell_uri {
+        // UWP/MSIX AppsFolder items fail with E_FAIL (0x80004005) when
+        // SIIGBF_ICONONLY or SIIGBF_BIGGERSIZEOK is requested; SIIGBF_RESIZETOFIT
+        // returns the real Start-Menu logo bitmap for virtually all Store apps.
+        [
+            SIIGBF_RESIZETOFIT,
+            SIIGBF_BIGGERSIZEOK,
+            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+        ]
+    } else {
+        let primary = shell_image_flags(target, kind);
+        [primary, SIIGBF_RESIZETOFIT, SIIGBF_BIGGERSIZEOK]
+    };
+    let mut last_tried: Option<SIIGBF> = None;
+    for flags in flag_candidates {
+        if last_tried == Some(flags) {
+            continue;
+        }
+        last_tried = Some(flags);
+        // SAFETY: The shell item factory is live and SIZE contains positive values.
+        if let Ok(bitmap) = unsafe { factory.GetImage(size, flags) } {
+            let guard = BitmapGuard(bitmap);
+            if let Some(icon) = bitmap_to_icon(guard.0, pixel_size) {
+                return Some(icon);
+            }
+        }
     }
-    .ok()?;
-    let guard = BitmapGuard(bitmap);
-    bitmap_to_icon(guard.0, pixel_size)
+    None
 }
 
 pub(super) fn load_with_system_icon_index(target: &str, pixel_size: u16) -> Option<IconPixels> {
@@ -191,11 +210,19 @@ pub(super) fn bitmap_to_icon(
         .checked_mul(BGRA_BYTES_PER_PIXEL)?;
     let mut pixels = vec![0_u8; byte_len];
     let mut info = top_down_bitmap_info(i32::try_from(width).ok()?, i32::try_from(height).ok()?);
-    // SAFETY: `pixels` has enough storage for the validated bitmap dimensions,
-    // `info` describes top-down 32-bit BGRA, and both live for the call.
+    // SAFETY: `GetDIBits` requires a valid memory DC for DIB/HBITMAP conversion;
+    // passing NULL (`HDC::default()`) fails with 0 scanlines on Windows Shell
+    // UWP/MSIX bitmaps.
+    let dc = unsafe { CreateCompatibleDC(None) };
+    if dc.is_invalid() {
+        return None;
+    }
+    let dc_guard = DcGuard(dc);
+    // SAFETY: `dc_guard.0` is live, `pixels` has enough storage for the validated
+    // bitmap dimensions, and `info` describes top-down 32-bit BGRA.
     let scanlines = unsafe {
         GetDIBits(
-            HDC::default(),
+            dc_guard.0,
             bitmap,
             0,
             height,
@@ -204,6 +231,7 @@ pub(super) fn bitmap_to_icon(
             DIB_RGB_COLORS,
         )
     };
+    drop(dc_guard);
     if scanlines != i32::try_from(height).ok()? {
         return None;
     }
@@ -322,11 +350,16 @@ fn restore_mask_alpha(pixels: &mut [u8], side: u32, icon: HICON) -> bool {
     };
     let mut mask_pixels = vec![0_u8; len];
     let mut bitmap_info = top_down_bitmap_info(width as i32, height as i32);
-    // SAFETY: mask_pixels is large enough for width * height * 4 and the
-    // source HBITMAP remains live through the conversion.
+    let dc = unsafe { CreateCompatibleDC(None) };
+    if dc.is_invalid() {
+        return false;
+    }
+    let dc_guard = DcGuard(dc);
+    // SAFETY: dc_guard.0 is a live compatible DC, mask_pixels is large enough for
+    // width * height * 4, and the source HBITMAP remains live through the call.
     let rows = unsafe {
         GetDIBits(
-            HDC::default(),
+            dc_guard.0,
             mask,
             0,
             height,
@@ -335,6 +368,7 @@ fn restore_mask_alpha(pixels: &mut [u8], side: u32, icon: HICON) -> bool {
             DIB_RGB_COLORS,
         )
     };
+    drop(dc_guard);
     if rows != height as i32 {
         return false;
     }
@@ -386,4 +420,62 @@ pub(super) fn validate_icon_dimensions(width: u32, height: u32, max_side: u16) -
         return None;
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
+        SHGetKnownFolderItem, SIGDN_DESKTOPABSOLUTEPARSING,
+    };
+
+    #[test]
+    fn apps_folder_uwp_shell_item_loads_real_icon() {
+        let com_ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let folder: IShellItem =
+            unsafe { SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) }
+                .expect("FOLDERID_AppsFolder should be available");
+        let enumerator: IEnumShellItems = unsafe { folder.BindToHandler(None, &BHID_EnumItems) }
+            .expect("BHID_EnumItems should succeed");
+        let mut tested = 0_usize;
+        let mut batch: [Option<IShellItem>; 1] = Default::default();
+        let mut fetched = 0_u32;
+        while tested < 5
+            && unsafe { enumerator.Next(&mut batch, Some(&mut fetched)) }.is_ok()
+            && fetched == 1
+        {
+            let Some(item) = batch[0].take() else {
+                continue;
+            };
+            let Ok(pwstr) = (unsafe { item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) }) else {
+                continue;
+            };
+            let parsing = unsafe { pwstr.to_string() }.unwrap_or_default();
+            unsafe { CoTaskMemFree(Some(pwstr.0.cast())) };
+            if !parsing.contains('!') {
+                continue;
+            }
+            let target = format!("shell:AppsFolder\\{parsing}");
+            let icon = load_icon(&target, TileSourceKind::Application, 48)
+                .unwrap_or_else(|| panic!("expected real icon for UWP app {target}"));
+            let opaque = icon
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 16)
+                .count();
+            assert!(
+                opaque > 0,
+                "UWP app {target} icon should have opaque pixels"
+            );
+            tested += 1;
+        }
+        if com_ok {
+            unsafe { CoUninitialize() };
+        }
+        assert!(tested > 0, "expected at least one UWP app in AppsFolder");
+    }
 }

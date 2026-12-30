@@ -28,7 +28,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
     SHGFI_SYSICONINDEX, SHGetFileInfoW, SHGetImageList, SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE,
-    SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DI_NORMAL, DestroyIcon, DrawIconEx, HICON, PostMessageW, WM_APP,
@@ -39,7 +39,7 @@ use crate::gfx::d2d::BGRA_BYTES_PER_PIXEL;
 
 pub const WM_APP_ICONS: u32 = WM_APP + 2;
 pub const ICON_SIZE_BUCKETS: [u16; 6] = [32, 48, 64, 96, 128, 256];
-pub const ICON_CACHE_CAPACITY: usize = 256;
+pub const ICON_CACHE_CAPACITY: usize = 512;
 pub const ICON_CACHE_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 pub use bicktop_core::tile_style::{
     FOLDER_LIST_ITEM_ICON_DIP as LARGE_FOLDER_ITEM_ICON_DIP,
@@ -54,7 +54,7 @@ const COMPLETION_QUEUE_CAPACITY: usize = 256;
 const MODIFIED_PROBE_TTL_MS: u64 = 1_500;
 const MODIFIED_PROBE_LIMIT: usize = 1024;
 const PLACEHOLDER_FALLBACK_ACCENT: [u8; 3] = [38, 116, 172];
-const ICON_EXTRACTOR_VERSION: u16 = 4;
+const ICON_EXTRACTOR_VERSION: u16 = 5;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct IconLookupKey {

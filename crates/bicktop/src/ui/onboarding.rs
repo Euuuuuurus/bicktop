@@ -179,6 +179,7 @@ fn finish(state: &mut State) {
         state.timer_active = false;
     }
     state.settings.onboarding_completed = true;
+    state.settings.last_seen_version = crate::updater::CURRENT_VERSION.to_owned();
     state.settings.sanitize();
     let _ = state.store.save(&state.settings);
     if !state.parent.0.is_null() {

@@ -16,8 +16,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, IShellLinkW, SHCreateItemFromIDList, SHDefExtractIconW,
-    SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SLGP_RAWPATH, SLR_NO_UI, SLR_NOSEARCH, SLR_NOTRACK,
-    SLR_NOUPDATE, ShellLink,
+    SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT, SLGP_RAWPATH, SLR_NO_UI,
+    SLR_NOSEARCH, SLR_NOTRACK, SLR_NOUPDATE, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use windows::core::{Interface, PCWSTR};
@@ -144,17 +144,16 @@ fn try_load_lnk_via_com(target: &str, pixel_size: u16, depth: u8) -> Option<Icon
         let result = (|| {
             // SAFETY: `pidl` is valid and non-null until CoTaskMemFree below.
             let factory: IShellItemImageFactory = unsafe { SHCreateItemFromIDList(pidl) }.ok()?;
+            let size = SIZE {
+                cx: i32::from(pixel_size),
+                cy: i32::from(pixel_size),
+            };
             // SAFETY: `factory` is live and pixel_size is positive.
-            let bitmap = unsafe {
-                factory.GetImage(
-                    SIZE {
-                        cx: i32::from(pixel_size),
-                        cy: i32::from(pixel_size),
-                    },
-                    SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
-                )
-            }
-            .ok()?;
+            let bitmap = unsafe { factory.GetImage(size, SIIGBF_RESIZETOFIT) }
+                .or_else(|_| unsafe {
+                    factory.GetImage(size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+                })
+                .ok()?;
             let guard = super::BitmapGuard(bitmap);
             bitmap_to_icon(guard.0, pixel_size)
         })();

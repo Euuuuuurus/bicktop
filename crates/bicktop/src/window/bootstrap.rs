@@ -129,6 +129,13 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     taskbar_host::sync_taskbar_host(hwnd, &initial.settings);
     if !initial.settings.onboarding_completed && !cfg!(test) {
         let _ = crate::ui::onboarding::open(hwnd, initial.settings.clone(), initial.store.clone());
+    } else if !cfg!(test) && crate::updater::should_show_post_update_whats_new(&initial.settings) {
+        let _ = crate::ui::update_dialog::open_whats_new(
+            hwnd,
+            initial.settings.clone(),
+            initial.store.clone(),
+            false,
+        );
     }
 
     match RegisteredDropTarget::register(hwnd, Arc::clone(&initial.drop_region)) {
@@ -177,6 +184,9 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let _ = UpdateWindow(hwnd);
         let _ = SetTimer(Some(hwnd), TIMER_MAINTAIN_DESKTOP, 4000, None);
         let _ = SetTimer(Some(hwnd), TIMER_SETTINGS_WATCH, 250, None);
+        if initial.settings.auto_check_updates && !cfg!(test) {
+            let _ = SetTimer(Some(hwnd), TIMER_AUTO_UPDATE, 4500, None);
+        }
     }
 
     let mut message = MSG::default();

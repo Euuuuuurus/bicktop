@@ -12,7 +12,10 @@ use crate::ui::tile_icon_dialog::{
     TileIconAdjust, WM_APP_TILE_ICON_CANCEL, WM_APP_TILE_ICON_COMMIT, WM_APP_TILE_ICON_PREVIEW,
 };
 
-use super::{WM_APP_OPEN_ONBOARDING, invalidate, schedule_pending_persist, sync_animation_timers};
+use super::{
+    WM_APP_CHECK_UPDATES, WM_APP_OPEN_CHANGELOG, WM_APP_OPEN_ONBOARDING, WM_APP_UPDATE_CHECK_DONE,
+    invalidate, schedule_pending_persist, sync_animation_timers,
+};
 
 pub(super) fn try_handle(
     hwnd: HWND,
@@ -25,6 +28,39 @@ pub(super) fn try_handle(
             if let Err(error) =
                 crate::ui::onboarding::open(hwnd, app.settings.clone(), app.store.clone())
             {
+                app.status_text = error;
+                app.status_is_error = true;
+                invalidate(hwnd);
+            }
+            Some(LRESULT(0))
+        }
+        WM_APP_CHECK_UPDATES => {
+            crate::updater::start_check_async(hwnd, true);
+            Some(LRESULT(0))
+        }
+        WM_APP_UPDATE_CHECK_DONE => {
+            if let Some((manual, outcome)) = crate::updater::take_check_result()
+                && (manual || matches!(outcome, crate::updater::UpdateCheckOutcome::Available(_)))
+                && let Err(error) = crate::ui::update_dialog::open_update_check(
+                    hwnd,
+                    outcome,
+                    app.settings.clone(),
+                    app.store.clone(),
+                )
+            {
+                app.status_text = error;
+                app.status_is_error = true;
+                invalidate(hwnd);
+            }
+            Some(LRESULT(0))
+        }
+        WM_APP_OPEN_CHANGELOG => {
+            if let Err(error) = crate::ui::update_dialog::open_whats_new(
+                hwnd,
+                app.settings.clone(),
+                app.store.clone(),
+                true,
+            ) {
                 app.status_text = error;
                 app.status_is_error = true;
                 invalidate(hwnd);
@@ -83,6 +119,7 @@ pub(super) fn try_handle(
 pub(super) fn close_all() {
     crate::ui::import_dialog::close_all();
     crate::ui::onboarding::close_all();
+    crate::ui::update_dialog::close_all();
     crate::ui::tile_color_dialog::close_all();
     crate::ui::tile_icon_dialog::close_all();
 }

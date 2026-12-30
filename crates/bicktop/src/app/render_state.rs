@@ -57,7 +57,7 @@ impl App {
                     IconRequestSpec::new(
                         &target,
                         kind,
-                        icon_pixel_bucket(SMALL_ICON_DIP, self.scale),
+                        icon_pixel_bucket(bicktop_core::NAV_LIST_ICON_DIP, self.scale),
                     )
                 })
                 .collect();

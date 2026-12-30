@@ -76,7 +76,9 @@ pub(super) fn draw_controls(
         SettingsPage::TaskbarHost => {
             draw_taskbar_host(draw, text, layout, settings, accent_rgb, hovered, pressed)
         }
-        SettingsPage::About => draw_about(draw, text, layout, accent_rgb, hovered, pressed),
+        SettingsPage::About => {
+            draw_about(draw, text, layout, settings, accent_rgb, hovered, pressed)
+        }
     }
 }
 

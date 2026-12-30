@@ -180,6 +180,16 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         keywords: "about version config log exit 关于 版本 目录 日志 退出",
         page: SettingsPage::About,
     },
+    SettingsSearchItem {
+        title: "检查更新与自动检查更新",
+        keywords: "update check auto upgrade 更新 检查 自动 升级",
+        page: SettingsPage::About,
+    },
+    SettingsSearchItem {
+        title: "更新日志与更新后自动弹出教程",
+        keywords: "changelog whats new tutorial 更新日志 教程 弹出",
+        page: SettingsPage::About,
+    },
 ];
 
 /// Cross-page settings search supporting case-insensitive substring and pinyin initials.

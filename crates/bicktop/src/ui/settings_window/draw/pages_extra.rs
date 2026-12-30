@@ -468,10 +468,51 @@ pub(super) fn draw_about(
     draw: &Drawing<'_>,
     text: &TextRenderer,
     layout: &SettingsLayout,
+    settings: &Settings,
     accent_rgb: [u8; 3],
     hovered: Option<SettingsControlId>,
     pressed: Option<SettingsControlId>,
 ) {
+    switch_ctrl(
+        draw,
+        layout,
+        SettingsControlId::AutoCheckUpdatesSwitch,
+        settings.auto_check_updates,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
+    switch_ctrl(
+        draw,
+        layout,
+        SettingsControlId::ShowTutorialAfterUpdateSwitch,
+        settings.show_tutorial_after_update,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
+    button_ctrl(
+        draw,
+        text,
+        layout,
+        SettingsControlId::CheckForUpdates,
+        "检查更新",
+        false,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
+    button_ctrl(
+        draw,
+        text,
+        layout,
+        SettingsControlId::OpenChangelog,
+        "查看当前版本更新日志",
+        false,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
     button_ctrl(
         draw,
         text,

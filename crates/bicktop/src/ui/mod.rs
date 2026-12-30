@@ -9,3 +9,4 @@ pub mod settings_window;
 pub mod system_search_layout;
 pub mod tile_color_dialog;
 pub mod tile_icon_dialog;
+pub mod update_dialog;

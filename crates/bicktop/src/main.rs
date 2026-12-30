@@ -25,6 +25,7 @@ mod p4_7_tests;
 mod start_pin_sync;
 mod startup_registry;
 mod ui;
+mod updater;
 mod window;
 
 fn main() {

@@ -424,6 +424,21 @@ impl SettingsWindowState {
                 self.settings.hide_tray_icon = !self.settings.hide_tray_icon;
                 self.save_and_notify();
             }
+            SettingsControlId::AutoCheckUpdatesSwitch => {
+                self.settings.auto_check_updates = !self.settings.auto_check_updates;
+                self.save_and_notify();
+            }
+            SettingsControlId::ShowTutorialAfterUpdateSwitch => {
+                self.settings.show_tutorial_after_update =
+                    !self.settings.show_tutorial_after_update;
+                self.save_and_notify();
+            }
+            SettingsControlId::CheckForUpdates => {
+                self.post_parent(crate::window::WM_APP_CHECK_UPDATES);
+            }
+            SettingsControlId::OpenChangelog => {
+                self.post_parent(crate::window::WM_APP_OPEN_CHANGELOG);
+            }
             SettingsControlId::OpenOnboarding => {
                 self.post_parent(crate::window::WM_APP_OPEN_ONBOARDING);
             }

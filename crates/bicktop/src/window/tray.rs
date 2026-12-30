@@ -29,6 +29,7 @@ const CMD_SETTINGS: u32 = 3;
 const CMD_OPEN_CONFIG: u32 = 4;
 const CMD_EXIT: u32 = 5;
 const CMD_ONBOARDING: u32 = 6;
+const CMD_CHECK_UPDATES: u32 = 7;
 
 struct TrayState {
     installed: bool,
@@ -272,6 +273,12 @@ fn show_tray_menu(hwnd: HWND, app: &mut App) {
         let _ = AppendMenuW(
             menu,
             MF_STRING,
+            CMD_CHECK_UPDATES as usize,
+            w!("检查更新..."),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
             CMD_OPEN_CONFIG as usize,
             w!("打开配置目录"),
         );
@@ -321,6 +328,9 @@ fn show_tray_menu(hwnd: HWND, app: &mut App) {
         }
         CMD_ONBOARDING => {
             let _ = crate::ui::onboarding::open(hwnd, app.settings.clone(), app.store.clone());
+        }
+        CMD_CHECK_UPDATES => {
+            crate::updater::start_check_async(hwnd, true);
         }
         CMD_OPEN_CONFIG => {
             let dir = crate::config_dir::active_config_dir();
