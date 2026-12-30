@@ -348,37 +348,8 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                     && !app.nav_panel.is_open()
                 {
                     let grid = app.geometry().grid;
-                    let layout = app.active_grouped_layout();
                     let radius_px = app.settings.tile_corner_radius_dip.max(0.0) * scale;
-                    let dragged_idx = app.active_tile_drag.as_ref().map(|d| d.source_index);
-                    let lenses = layout
-                        .placements
-                        .iter()
-                        .filter_map(|p| {
-                            if dragged_idx == Some(p.tile_index) {
-                                return None;
-                            }
-                            let x = grid.grid_left + p.rect.x * grid.scale;
-                            let y = grid.grid_top + (p.rect.y - app.scroll_dip) * grid.scale;
-                            let w = p.rect.width * grid.scale;
-                            let h = p.rect.height * grid.scale;
-                            if x + w <= 0.0
-                                || y + h <= 0.0
-                                || x >= app.width as f32
-                                || y >= app.height as f32
-                            {
-                                return None;
-                            }
-                            Some(crate::presenter::TileLensRect {
-                                x,
-                                y,
-                                w,
-                                h,
-                                radius_px,
-                            })
-                        })
-                        .take(128)
-                        .collect();
+                    let lenses = crate::render::live_tile_lens_rects(app);
                     let drag_glass = app.active_tile_drag.as_ref().map(|drag| {
                         let origin = drag.floating_viewport_origin_dip();
                         let tension_mode = if !app.settings.tile_glass_tension {

@@ -176,6 +176,21 @@ impl<'a> Painter<'a> {
             .as_ref()
             .filter(|_| active_drag.is_none())
             .map(|settle| settle.tile_id.as_str());
+        let tension_drag_ctx = active_drag
+            .filter(|_| model.settings.tile_liquid_glass && model.settings.tile_glass_tension)
+            .map(|drag| {
+                let origin = drag.floating_viewport_origin_dip();
+                let drag_bounds = rect(
+                    grid.grid_left + origin.0 * grid.scale,
+                    grid.grid_top + origin.1 * grid.scale,
+                    grid.grid_left + (origin.0 + drag.size_dip.0) * grid.scale,
+                    grid.grid_top + (origin.1 + drag.size_dip.1) * grid.scale,
+                );
+                let smooth_k_px = 30.0 * self.scale;
+                let merge_active = drag.target.as_ref().is_some_and(|t| t.merge_into_folder);
+                (drag_bounds, smooth_k_px, drag.ctrl_merge, merge_active)
+            });
+        let mut nearest_stationary_for_drag: Option<(f32, D2D_RECT_F)> = None;
         for placement in &layout.placements {
             if draw_result.is_err() {
                 break;
@@ -239,43 +254,62 @@ impl<'a> Painter<'a> {
             } else {
                 1.0
             };
-            draw_result = self.with_opacity(reveal.opacity * group_drag_opacity, || {
-                if let Some((transition, size_visual)) = affected_transition {
-                    let from_tile = transition.from_tile(&tile.id).unwrap_or(tile);
-                    self.draw_canvas_tile_size_transition(
-                        tile,
-                        from_tile,
-                        tile_index,
-                        visual,
-                        size_visual,
-                    )
-                } else if is_merge_target && !model.settings.tile_liquid_glass {
-                    let res = self.draw_lifted_canvas_tile(tile, tile_index, visual, 1.08, 0.65);
-                    if res.is_ok() {
-                        let cx = (bounds.left + bounds.right) * 0.5;
-                        let cy = (bounds.top + bounds.bottom) * 0.5;
-                        let hw = (bounds.right - bounds.left) * 0.54;
-                        let hh = (bounds.bottom - bounds.top) * 0.54;
-                        self.round_rect(
-                            rect(cx - hw, cy - hh, cx + hw, cy + hh),
-                            self.px(model.tile_corner_radius_dip).max(self.px(4.0)),
-                            fade(self.accent, 0.14),
-                            fade(self.accent, 0.96),
-                            self.px(2.5).max(2.0),
-                        );
+            let tension_warp = tension_drag_ctx.and_then(
+                |(drag_bounds, smooth_k_px, ctrl_merge, merge_active)| {
+                    let gap = rect_edge_gap(bounds, drag_bounds);
+                    if nearest_stationary_for_drag.is_none_or(|(best, _)| gap < best) {
+                        nearest_stationary_for_drag = Some((gap, bounds));
                     }
-                    res
-                } else if (press_scale - 1.0).abs() > 0.0001 {
-                    self.draw_lifted_canvas_tile(
-                        tile,
-                        tile_index,
-                        visual,
-                        press_scale,
-                        press_shadow,
+                    compute_tension_warp(
+                        bounds,
+                        drag_bounds,
+                        smooth_k_px,
+                        ctrl_merge,
+                        merge_active,
+                        false,
                     )
-                } else {
-                    self.draw_canvas_tile(tile, tile_index, visual, 1.0)
-                }
+                },
+            );
+            draw_result = self.with_opacity(reveal.opacity * group_drag_opacity, || {
+                self.with_tension_warp(bounds, tension_warp, || {
+                    if let Some((transition, size_visual)) = affected_transition {
+                        let from_tile = transition.from_tile(&tile.id).unwrap_or(tile);
+                        self.draw_canvas_tile_size_transition(
+                            tile,
+                            from_tile,
+                            tile_index,
+                            visual,
+                            size_visual,
+                        )
+                    } else if is_merge_target && !model.settings.tile_liquid_glass {
+                        let res =
+                            self.draw_lifted_canvas_tile(tile, tile_index, visual, 1.08, 0.65);
+                        if res.is_ok() {
+                            let cx = (bounds.left + bounds.right) * 0.5;
+                            let cy = (bounds.top + bounds.bottom) * 0.5;
+                            let hw = (bounds.right - bounds.left) * 0.54;
+                            let hh = (bounds.bottom - bounds.top) * 0.54;
+                            self.round_rect(
+                                rect(cx - hw, cy - hh, cx + hw, cy + hh),
+                                self.px(model.tile_corner_radius_dip).max(self.px(4.0)),
+                                fade(self.accent, 0.14),
+                                fade(self.accent, 0.96),
+                                self.px(2.5).max(2.0),
+                            );
+                        }
+                        res
+                    } else if (press_scale - 1.0).abs() > 0.0001 {
+                        self.draw_lifted_canvas_tile(
+                            tile,
+                            tile_index,
+                            visual,
+                            press_scale,
+                            press_shadow,
+                        )
+                    } else {
+                        self.draw_canvas_tile(tile, tile_index, visual, 1.0)
+                    }
+                })
             });
             if draw_result.is_ok() && model.rename_tile == Some(tile_index) {
                 draw_result = self.with_opacity(reveal.opacity, || {
@@ -565,8 +599,21 @@ impl<'a> Painter<'a> {
                 } else {
                     (1.05, 1.0)
                 };
-                draw_result =
-                    self.draw_lifted_canvas_tile(tile, tile_index, visual, lift_scale, lift_shadow);
+                let drag_warp =
+                    tension_drag_ctx.and_then(|(_, smooth_k_px, ctrl_merge, merge_active)| {
+                        let (_, nearest_bounds) = nearest_stationary_for_drag?;
+                        compute_tension_warp(
+                            bounds,
+                            nearest_bounds,
+                            smooth_k_px,
+                            ctrl_merge,
+                            merge_active,
+                            true,
+                        )
+                    });
+                draw_result = self.with_tension_warp(bounds, drag_warp, || {
+                    self.draw_lifted_canvas_tile(tile, tile_index, visual, lift_scale, lift_shadow)
+                });
             }
         }
 
@@ -778,5 +825,168 @@ impl<'a> Painter<'a> {
         }
         let _ = group_index;
         Ok(())
+    }
+
+    fn with_tension_warp<F>(
+        &self,
+        bounds: D2D_RECT_F,
+        warp: Option<TensionWarp>,
+        draw_fn: F,
+    ) -> Result<(), String>
+    where
+        F: FnOnce() -> Result<(), String>,
+    {
+        let Some(warp) = warp else {
+            return draw_fn();
+        };
+        let cx = (bounds.left + bounds.right) * 0.5;
+        let cy = (bounds.top + bounds.bottom) * 0.5;
+        let ds = warp.scale_parallel - warp.scale_perp;
+        let m11 = warp.scale_perp + ds * warp.axis_x * warp.axis_x;
+        let m12 = ds * warp.axis_x * warp.axis_y;
+        let m21 = m12;
+        let m22 = warp.scale_perp + ds * warp.axis_y * warp.axis_y;
+        let m31 = cx + warp.shift_x - (cx * m11 + cy * m21);
+        let m32 = cy + warp.shift_y - (cx * m12 + cy * m22);
+        let warp_matrix = Matrix3x2 {
+            m11,
+            m12,
+            m21,
+            m22,
+            m31,
+            m32,
+        };
+        let mut previous = Matrix3x2::identity();
+        // SAFETY: Direct2D transform belongs to this UI thread and is restored
+        // before returning, including error paths.
+        unsafe {
+            self.target.GetTransform(&mut previous);
+            self.target.SetTransform(&(warp_matrix * previous));
+        }
+        let result = draw_fn();
+        unsafe {
+            self.target.SetTransform(&previous);
+        }
+        result
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TensionWarp {
+    shift_x: f32,
+    shift_y: f32,
+    axis_x: f32,
+    axis_y: f32,
+    scale_parallel: f32,
+    scale_perp: f32,
+}
+
+#[inline]
+fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let denom = edge1 - edge0;
+    if denom.abs() < 1e-5 {
+        return if x >= edge1 { 1.0 } else { 0.0 };
+    }
+    let t = ((x - edge0) / denom).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+fn rect_edge_gap(a: D2D_RECT_F, b: D2D_RECT_F) -> f32 {
+    let acx = (a.left + a.right) * 0.5;
+    let acy = (a.top + a.bottom) * 0.5;
+    let ahx = (a.right - a.left).max(0.0) * 0.5;
+    let ahy = (a.bottom - a.top).max(0.0) * 0.5;
+    let bcx = (b.left + b.right) * 0.5;
+    let bcy = (b.top + b.bottom) * 0.5;
+    let bhx = (b.right - b.left).max(0.0) * 0.5;
+    let bhy = (b.bottom - b.top).max(0.0) * 0.5;
+    let gx = ((acx - bcx).abs() - (ahx + bhx)).max(0.0);
+    let gy = ((acy - bcy).abs() - (ahy + bhy)).max(0.0);
+    gx.hypot(gy)
+}
+
+fn compute_tension_warp(
+    tile_bounds: D2D_RECT_F,
+    other_bounds: D2D_RECT_F,
+    smooth_k_px: f32,
+    ctrl_merge: bool,
+    merge_active: bool,
+    is_dragged: bool,
+) -> Option<TensionWarp> {
+    let k_px = smooth_k_px.max(6.0);
+    let pair_gap = rect_edge_gap(tile_bounds, other_bounds);
+    if pair_gap >= k_px * 1.4 {
+        return None;
+    }
+    let tcx = (tile_bounds.left + tile_bounds.right) * 0.5;
+    let tcy = (tile_bounds.top + tile_bounds.bottom) * 0.5;
+    let ocx = (other_bounds.left + other_bounds.right) * 0.5;
+    let ocy = (other_bounds.top + other_bounds.bottom) * 0.5;
+    let dx = tcx - ocx;
+    let dy = tcy - ocy;
+    let center_dist = dx.hypot(dy);
+    let (ux, uy) = if center_dist > 1e-3 {
+        (dx / center_dist, dy / center_dist)
+    } else {
+        (1.0, 0.0)
+    };
+    let prox = smoothstep_f32(k_px * 1.35, -k_px * 0.15, pair_gap);
+    if !ctrl_merge {
+        let strength = prox * if is_dragged { 0.65 } else { 1.0 };
+        let shift = strength * (k_px * 0.28);
+        Some(TensionWarp {
+            shift_x: ux * shift,
+            shift_y: uy * shift,
+            axis_x: ux,
+            axis_y: uy,
+            scale_parallel: 1.0 - 0.085 * strength,
+            scale_perp: 1.0 + 0.045 * strength,
+        })
+    } else {
+        let fuse_blend = (smoothstep_f32(k_px * 0.95, k_px * 0.15, pair_gap)
+            + if merge_active { 0.85 } else { 0.0 })
+        .clamp(0.0, 1.0);
+        let repel_w = (1.0 - fuse_blend) * prox * if is_dragged { 0.70 } else { 1.0 };
+        let overlap_damp = (center_dist / (k_px * 0.35)).clamp(0.0, 1.0);
+        let pull_mag = fuse_blend * (if is_dragged { 0.16 } else { 0.24 }) * k_px * overlap_damp;
+        let push_mag = repel_w * 0.14 * k_px;
+        let net_shift = push_mag - pull_mag;
+        Some(TensionWarp {
+            shift_x: ux * net_shift,
+            shift_y: uy * net_shift,
+            axis_x: ux,
+            axis_y: uy,
+            scale_parallel: 1.0 - 0.05 * repel_w + 0.075 * fuse_blend,
+            scale_perp: 1.0 + 0.025 * repel_w - 0.04 * fuse_blend,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tension_warp_repels_and_fuses_along_approach_axis() {
+        let tile = rect(100.0, 100.0, 196.0, 196.0);
+        let far = rect(300.0, 100.0, 396.0, 196.0);
+        assert!(compute_tension_warp(tile, far, 30.0, false, false, false).is_none());
+
+        // Horizontal approach from the left (`other` center < `tile` center -> +x axis).
+        let near_left = rect(0.0, 100.0, 96.0, 196.0);
+        let repel =
+            compute_tension_warp(tile, near_left, 30.0, false, false, false).expect("repel warp");
+        assert!(repel.shift_x > 0.0);
+        assert!(repel.shift_y.abs() < 1e-4);
+        assert!(repel.scale_parallel < 1.0);
+        assert!(repel.scale_perp > 1.0);
+
+        let fuse =
+            compute_tension_warp(tile, near_left, 30.0, true, true, false).expect("fusion warp");
+        assert!(fuse.shift_x < 0.0);
+        assert!(fuse.shift_y.abs() < 1e-4);
+        assert!(fuse.scale_parallel > 1.0);
+        assert!(fuse.scale_perp < 1.0);
     }
 }

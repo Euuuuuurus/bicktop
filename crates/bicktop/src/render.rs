@@ -703,6 +703,143 @@ fn grid_rect_to_window(grid: GridGeometry, grid_rect: GridRect, scroll_dip: f32)
         grid.grid_top + (grid_rect.y + grid_rect.height - scroll_dip) * grid.scale,
     )
 }
+
+/// Computes the exact in-flight window-pixel rects for every visible tile
+/// backdrop (avoidance reorder, settle, group drag, expanded folder drawer,
+/// and size transitions) so the GPU Liquid Glass shader stays 1:1 locked to
+/// the D2D icons and labels.
+pub(crate) fn live_tile_lens_rects(app: &App) -> Vec<crate::presenter::TileLensRect> {
+    let scale = app.scale.max(0.75);
+    let radius_px = app.settings.tile_corner_radius_dip.max(0.0) * scale;
+    let grid = app.geometry().grid;
+    let current_board: &TileBoard = &app.tile_board;
+    let mut base_layout = grid.grouped_layout(current_board);
+    if let Some(folder_id) = app.expanded_tile_folder.as_deref() {
+        bicktop_core::apply_expanded_tile_folder(
+            &mut base_layout,
+            current_board,
+            folder_id,
+            app.tile_folder_expand_progress(),
+            grid.tile_gap_dip,
+        );
+    }
+    let active_drag = app.active_tile_drag.as_ref().filter(|drag| {
+        current_board
+            .tiles
+            .get(drag.source_index)
+            .is_some_and(|tile| tile.id == drag.source_tile_id)
+    });
+    let active_group_drag = app
+        .active_group_drag
+        .as_ref()
+        .filter(|_| active_drag.is_none())
+        .filter(|drag| {
+            current_board
+                .groups
+                .iter()
+                .any(|group| group.id == drag.source_group_id)
+        });
+    let mut drag_from_board: Option<TileBoard> = None;
+    let mut drag_to_board: Option<TileBoard> = None;
+    if let Some(drag) = active_drag {
+        let avoid = app.settings.tile_drag_avoidance && !drag.ctrl_merge;
+        drag_from_board = Some(board_for_drag_target(
+            current_board,
+            drag.source_index,
+            &drag.source_tile_id,
+            drag.previous_target.as_ref(),
+            grid.columns,
+            grid.tile_gap_dip,
+            avoid,
+        ));
+        drag_to_board = Some(board_for_drag_target(
+            current_board,
+            drag.source_index,
+            &drag.source_tile_id,
+            drag.target.as_ref(),
+            grid.columns,
+            grid.tile_gap_dip,
+            avoid,
+        ));
+    }
+    if let Some(drag) = active_group_drag {
+        let mut target_board = current_board.clone();
+        if let Some(target) = drag.target.as_ref() {
+            let _ = apply_group_drag_target(&mut target_board, &drag.source_group_id, target);
+        }
+        drag_to_board = Some(target_board);
+    }
+    let from_board = drag_from_board.as_ref().unwrap_or(current_board);
+    let display_board = drag_to_board.as_ref().unwrap_or(current_board);
+    let from_layout_owned = active_drag.map(|_| grid.grouped_layout(from_board));
+    let target_layout_owned = (active_drag.is_some() || active_group_drag.is_some())
+        .then(|| grid.grouped_layout(display_board));
+    let from_layout = from_layout_owned.as_ref().unwrap_or(&base_layout);
+    let layout = target_layout_owned.as_ref().unwrap_or(&base_layout);
+    let reorder_progress = active_drag.map_or(1.0, |drag| {
+        Easing::Standard.apply_clamped(drag.reorder_progress())
+    });
+    let from_rects = grouped_rects_by_tile_id(from_board, from_layout);
+    let settling = app
+        .tile_drag_settle
+        .as_ref()
+        .filter(|_| active_drag.is_none());
+
+    let mut out = Vec::with_capacity(layout.placements.len().min(128));
+    for placement in &layout.placements {
+        if out.len() >= 128 {
+            break;
+        }
+        let Some(display_tile) = display_board.tiles.get(placement.tile_index) else {
+            continue;
+        };
+        if active_drag.is_some_and(|drag| drag.source_tile_id == display_tile.id) {
+            continue;
+        }
+        let placed_rect = if let Some(settle) = settling
+            && settle.tile_id == display_tile.id
+        {
+            let progress = Easing::Standard.apply_clamped(settle.progress());
+            let start = GridRect {
+                x: settle.from_origin_absolute_dip.0,
+                y: settle.from_origin_absolute_dip.1,
+                width: placement.rect.width,
+                height: placement.rect.height,
+            };
+            interpolate_grid_rect(start, placement.rect, progress)
+        } else {
+            let start_rect = from_rects
+                .get(display_tile.id.as_str())
+                .copied()
+                .unwrap_or(placement.rect);
+            let drag_rect = interpolate_grid_rect(start_rect, placement.rect, reorder_progress);
+            if active_drag.is_none() && active_group_drag.is_none() {
+                app.size_transition
+                    .as_ref()
+                    .map_or(drag_rect, |transition| {
+                        transition.visual_for(&display_tile.id, placement.rect).rect
+                    })
+            } else {
+                drag_rect
+            }
+        };
+        let x = grid.grid_left + placed_rect.x * grid.scale;
+        let y = grid.grid_top + (placed_rect.y - app.scroll_dip) * grid.scale;
+        let w = placed_rect.width * grid.scale;
+        let h = placed_rect.height * grid.scale;
+        if x + w <= 0.0 || y + h <= 0.0 || x >= app.width as f32 || y >= app.height as f32 {
+            continue;
+        }
+        out.push(crate::presenter::TileLensRect {
+            x,
+            y,
+            w,
+            h,
+            radius_px,
+        });
+    }
+    out
+}
 mod png_cli;
 mod system_search;
 pub(crate) use png_cli::{run_bench_cli_from_args, run_png_cli_from_args};
