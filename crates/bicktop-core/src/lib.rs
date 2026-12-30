@@ -60,16 +60,18 @@ pub use folder_list::{
 };
 pub use layout::Rect;
 pub use list_view::{
-    LIST_SORT_MODES, LetterIndexItem, ListCategory, ListEntryLayout, ListGroupLayout, ListSortMode,
-    ListViewEntry, ListViewGroup, ListViewLayout, ListViewModel, TimeBucket, build_list_view,
-    build_list_view_with_times, layout_list_view, time_bucket,
+    InstalledAppEntry, LIST_SORT_MODES, LetterIndexItem, ListCategory, ListEntryLayout,
+    ListGroupLayout, ListSortMode, ListViewEntry, ListViewGroup, ListViewLayout, ListViewModel,
+    TimeBucket, build_list_view, build_list_view_with_installed_apps, build_list_view_with_times,
+    layout_list_view, time_bucket,
 };
 pub use navigation::{
     PowerCommand, PowerDispatch, RailItem, RailRect, SearchInputState, TileDefaultAction, ViewMode,
     default_action_for_kind, move_search_selection, rail_item_rect, select_power_command,
 };
 pub use run_mode::{
-    AnimationRefreshMode, RunMode, StartAnchor, StartAnimation, StartHotkey, clamp_start_size,
+    AnimationRefreshMode, ContextMenuScope, RunMode, StartAnchor, StartAnimation, StartHotkey,
+    clamp_start_size,
 };
 pub use search::{
     SEARCH_RECENT_LIMIT, SearchBucket, SearchEntry, SearchGroup, SearchResults,

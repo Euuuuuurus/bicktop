@@ -1137,13 +1137,13 @@ pub fn resolve_free_drag_target_with_options(
         })
     {
         let target_tile = board.tiles.get(placement.tile_index)?;
-        let can_merge = allow_folder_create
-            || target_tile.kind == crate::tile_board::TileSourceKind::TileFolder;
+        let can_merge = allow_folder_create;
         let r = placement.rect;
-        let in_merge_zone = pointer_x_dip >= r.x + r.width * 0.25
-            && pointer_x_dip <= r.x + r.width * 0.75
-            && local_pointer_y >= r.y + r.height * 0.25
-            && local_pointer_y <= r.y + r.height * 0.75;
+        let margin = if allow_folder_create { 0.125 } else { 0.25 };
+        let in_merge_zone = pointer_x_dip >= r.x + r.width * margin
+            && pointer_x_dip <= r.x + r.width * (1.0 - margin)
+            && local_pointer_y >= r.y + r.height * margin
+            && local_pointer_y <= r.y + r.height * (1.0 - margin);
         if can_merge && in_merge_zone {
             return Some(DragTarget {
                 group_id: target_tile.group.clone(),

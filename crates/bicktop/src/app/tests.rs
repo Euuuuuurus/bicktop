@@ -204,6 +204,7 @@ fn test_app_with_paths(board: TileBoard, settings_path: PathBuf, tiles_path: Pat
         hovered_power_row: None,
         pressed_power_row: None,
         list_model,
+        installed_apps: Vec::new(),
         list_scroll_dip: 0.0,
         list_scroll_target_dip: 0.0,
         hovered_list_tile: None,
@@ -570,6 +571,7 @@ fn dropping_a_tile_on_empty_canvas_creates_group_and_enters_rename_once() {
         reorder_elapsed_ms: 0,
         reorder_duration_ms: bicktop_core::tile_ui::DRAG_REORDER_MS,
         autoscroll_speed_dip_per_second: 0.0,
+        ctrl_merge: false,
     });
 
     assert!(app.finish_active_tile_drag());

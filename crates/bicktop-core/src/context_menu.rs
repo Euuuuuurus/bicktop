@@ -29,6 +29,8 @@ pub enum MenuCommand {
     Properties,
     AddFileTile,
     AddFolderTile,
+    OpenImportDialog,
+    PinListAppToTiles,
     CreateTileFolder,
     CreateGroup,
     CompactTiles,

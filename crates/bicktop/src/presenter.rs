@@ -36,7 +36,7 @@ mod liquid_gpu;
 pub(crate) mod liquid_lens;
 mod liquid_shader;
 mod mag_capture;
-pub(crate) use liquid_lens::{BackdropMaterial, TileLensRect};
+pub(crate) use liquid_lens::{BackdropMaterial, DragGlassLens, TileLensRect};
 mod windows_composition;
 
 const DXGI_STATUS_OCCLUDED: HRESULT = HRESULT(0x087A_0001_u32 as i32);
@@ -384,7 +384,12 @@ impl Presenter {
 
     pub fn stop_compositor_motion(&self, motion: crate::render::BackdropMotion) {
         if let Surface::WindowsComposition { surface } = &self.surface {
-            surface.stop_compositor_motion(motion.offset_y, motion.scale, motion.opacity);
+            surface.stop_compositor_motion(
+                motion.offset_y,
+                motion.scale_x,
+                motion.scale_y,
+                motion.opacity,
+            );
         }
     }
 
@@ -404,7 +409,12 @@ impl Presenter {
 
     pub fn set_motion(&self, motion: crate::render::BackdropMotion) -> bool {
         if let Surface::WindowsComposition { surface } = &self.surface {
-            surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
+            surface.set_motion(
+                motion.offset_y,
+                motion.scale_x,
+                motion.scale_y,
+                motion.opacity,
+            );
             true
         } else {
             false
@@ -472,7 +482,12 @@ impl Presenter {
         if let Surface::WindowsComposition { surface } = &self.surface
             && !surface.is_compositor_animating()
         {
-            surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
+            surface.set_motion(
+                motion.offset_y,
+                motion.scale_x,
+                motion.scale_y,
+                motion.opacity,
+            );
         }
         let hr = unsafe { swap_chain.Present(sync_interval.min(4), DXGI_PRESENT(0)) };
         if hr.is_ok() || hr == DXGI_STATUS_OCCLUDED {
@@ -499,7 +514,12 @@ impl Presenter {
 
         if let Surface::WindowsComposition { surface } = &self.surface {
             let motion = frame.backdrop_motion();
-            surface.set_motion(motion.offset_y, motion.scale, motion.opacity);
+            surface.set_motion(
+                motion.offset_y,
+                motion.scale_x,
+                motion.scale_y,
+                motion.opacity,
+            );
         }
 
         let staging = {

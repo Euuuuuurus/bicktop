@@ -68,7 +68,7 @@ pub(super) struct WindowsCompositionSurface {
     compositor_animating: Cell<bool>,
     last_blur_sigma: Cell<f32>,
     corner_radius_px: Cell<f32>,
-    last_motion: Cell<(f32, f32, f32)>,
+    last_motion: Cell<(f32, f32, f32, f32)>,
 }
 
 impl WindowsCompositionSurface {
@@ -164,7 +164,7 @@ impl WindowsCompositionSurface {
             compositor_animating: Cell::new(false),
             last_blur_sigma: Cell::new(initial_sigma),
             corner_radius_px: Cell::new(-1.0),
-            last_motion: Cell::new((0.0, 1.0, 1.0)),
+            last_motion: Cell::new((0.0, 1.0, 1.0, 1.0)),
         };
         if let Some(mat) = material {
             surface.set_corner_radius(mat.corner_radius_px);
@@ -187,7 +187,7 @@ impl WindowsCompositionSurface {
         }
         self.base_offset.set((left, top));
         if !self.compositor_animating.get() {
-            let (offset_y, _, _) = self.last_motion.get();
+            let (offset_y, _, _, _) = self.last_motion.get();
             let _ = self.root.SetOffset(Vector3 {
                 x: left,
                 y: top + offset_y,
@@ -286,12 +286,17 @@ impl WindowsCompositionSurface {
             Ok(started) => {
                 self.compositor_animating.set(started);
                 if !started {
-                    self.last_motion
-                        .set((params.to_offset_y, params.to_scale, params.to_opacity));
+                    self.last_motion.set((
+                        params.to_offset_y,
+                        params.to_scale_x,
+                        params.to_scale_y,
+                        params.to_opacity,
+                    ));
                 } else {
                     self.last_motion.set((
                         params.from_offset_y,
-                        params.from_scale,
+                        params.from_scale_x,
+                        params.from_scale_y,
                         params.from_opacity,
                     ));
                 }
@@ -304,10 +309,23 @@ impl WindowsCompositionSurface {
         }
     }
 
-    pub(super) fn stop_compositor_motion(&self, offset_y: f32, scale: f32, opacity: f32) {
+    pub(super) fn stop_compositor_motion(
+        &self,
+        offset_y: f32,
+        scale_x: f32,
+        scale_y: f32,
+        opacity: f32,
+    ) {
         self.compositor_animating.set(false);
-        stop_root_animations(&self.root, self.base_offset.get(), offset_y, scale, opacity);
-        self.last_motion.set((offset_y, scale, opacity));
+        stop_root_animations(
+            &self.root,
+            self.base_offset.get(),
+            offset_y,
+            scale_x,
+            scale_y,
+            opacity,
+        );
+        self.last_motion.set((offset_y, scale_x, scale_y, opacity));
     }
 
     pub(super) fn set_material(&self, material: &BackdropMaterial) {
@@ -386,7 +404,7 @@ impl WindowsCompositionSurface {
             self.shadow_config.set(None);
             self.set_shadow(prev_shadow);
         }
-        let (offset_y, scale, opacity) = self.last_motion.get();
+        let (offset_y, scale_x, scale_y, opacity) = self.last_motion.get();
         let base = self.base_offset.get();
         let _ = self.root.SetCenterPoint(Vector3 {
             x: self.width as f32 * 0.5,
@@ -400,23 +418,24 @@ impl WindowsCompositionSurface {
                 z: 0.0,
             });
             let _ = self.root.SetScale(Vector3 {
-                x: scale,
-                y: scale,
+                x: scale_x,
+                y: scale_y,
                 z: 1.0,
             });
             let _ = self.root.SetOpacity(opacity);
         }
-        self.last_motion.set((offset_y, scale, opacity));
+        self.last_motion.set((offset_y, scale_x, scale_y, opacity));
     }
 
-    pub(super) fn set_motion(&self, offset_y: f32, scale: f32, opacity: f32) {
+    pub(super) fn set_motion(&self, offset_y: f32, scale_x: f32, scale_y: f32, opacity: f32) {
         if self.compositor_animating.get() {
             return;
         }
         let opacity = opacity.clamp(0.0, 1.0);
-        let (prev_y, prev_scale, prev_opacity) = self.last_motion.get();
+        let (prev_y, prev_sx, prev_sy, prev_opacity) = self.last_motion.get();
         if (prev_y - offset_y).abs() <= 0.05
-            && (prev_scale - scale).abs() <= 0.0005
+            && (prev_sx - scale_x).abs() <= 0.0005
+            && (prev_sy - scale_y).abs() <= 0.0005
             && (prev_opacity - opacity).abs() <= 0.002
         {
             return;
@@ -433,12 +452,12 @@ impl WindowsCompositionSurface {
             z: 0.0,
         });
         let _ = self.root.SetScale(Vector3 {
-            x: scale,
-            y: scale,
+            x: scale_x,
+            y: scale_y,
             z: 1.0,
         });
         let _ = self.root.SetOpacity(opacity);
-        self.last_motion.set((offset_y, scale, opacity));
+        self.last_motion.set((offset_y, scale_x, scale_y, opacity));
     }
 }
 

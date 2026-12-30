@@ -22,7 +22,9 @@ cbuffer GlassParams : register(b0) {
     float4 tintColor;     // rgb = tint color, a = panel tintOpacity
     float4 tileOptical1;  // x = tileBevelPx, y = tileRefraction, z = tileDispersion, w = tileBlurPx
     float4 tileOptical2;  // x = tileGlare, y = tileTintOpacity, zw = unused
-    float4 motionInfo;    // x = offsetYPx, y = scale, zw = unused
+    float4 motionInfo;    // x = offsetYPx, y = scaleX, z = scaleY, w = opticalBoost
+    float4 dragBounds;    // xy = top-left px in panel, zw = size px (0 when inactive)
+    float4 dragParams;    // x = cornerRadiusPx, y = tensionMode, z = smoothKPx, w = mergeActive
 };
 
 cbuffer TileRects : register(b1) {
@@ -64,6 +66,12 @@ float smoothRectSdf(float2 p, float2 c, float2 h, float r) {
         m = max(q.x, q.y);
     }
     return length(max(q, 0.0)) + min(m, 0.0) - rr;
+}
+
+float sminPoly(float a, float b, float k) {
+    float kk = max(k, 1e-4);
+    float h = max(kk - abs(a - b), 0.0) / kk;
+    return min(a, b) - h * h * kk * 0.25;
 }
 
 // Physical 3D squircle surface height & Snell law ray deflection.
@@ -162,9 +170,10 @@ float4 ps_main(VSOut input) : SV_Target {
 
     float edgeAA = saturate(0.5 - d);
     float insideD = max(-d, 0.0);
-    float bevel = clamp(optical1.y, 4.0, max(min(pHalf.x, pHalf.y) - 1.0, 4.0));
-    float refraction = max(optical1.z, 0.0);
-    float dispersion = clamp(optical1.w, 0.0, 10.0);
+    float opticalBoost = saturate(motionInfo.w);
+    float bevel = clamp(optical1.y * (1.0 + 0.28 * opticalBoost), 4.0, max(min(pHalf.x, pHalf.y) - 1.0, 4.0));
+    float refraction = max(optical1.z * (1.0 + 0.35 * opticalBoost), 0.0);
+    float dispersion = clamp(optical1.w * (1.0 + 0.25 * opticalBoost), 0.0, 10.0);
     float blurPx = max(optical2.x, 0.0);
     float glareK = clamp(optical2.y, 0.0, 3.0);
     int tileCount = (int)clamp(optical2.z, 0.0, 64.0);
@@ -198,51 +207,224 @@ float4 ps_main(VSOut input) : SV_Target {
     }
 
     // 2. Per-tile convex glass lens droplets with independent optical parameters.
-    float tBevelCfg = max(tileOptical1.x, 4.0);
-    float tRefrCfg = max(tileOptical1.y, 0.0);
-    float tDispCfg = clamp(tileOptical1.z, 0.0, 10.0);
+    float tBevelCfg = max(tileOptical1.x * (1.0 + 0.28 * opticalBoost), 4.0);
+    float tRefrCfg = max(tileOptical1.y * (1.0 + 0.35 * opticalBoost), 0.0);
+    float tDispCfg = clamp(tileOptical1.z * (1.0 + 0.25 * opticalBoost), 0.0, 10.0);
     float tBlurCfg = max(tileOptical1.w, 0.0);
     float tGlareCfg = clamp(tileOptical2.x, 0.0, 3.0);
     float tTintCfg = clamp(tileOptical2.y, 0.0, 1.0);
 
-    for (int i = 0; i < tileCount; ++i) {
-        float4 tb = tileBounds[i];
-        if (p.x < tb.x || p.y < tb.y || p.x > tb.x + tb.z || p.y > tb.y + tb.w) {
-            continue;
+    bool hasDrag = (dragBounds.z > 0.5 && dragBounds.w > 0.5);
+    if (!hasDrag) {
+        for (int i = 0; i < tileCount; ++i) {
+            float4 tb = tileBounds[i];
+            if (p.x < tb.x || p.y < tb.y || p.x > tb.x + tb.z || p.y > tb.y + tb.w) {
+                continue;
+            }
+            float2 tHalf = tb.zw * 0.5;
+            float2 tCenter = tb.xy + tHalf;
+            float tRad = clamp(tileMeta[i].x, 0.0, min(tHalf.x, tHalf.y));
+            float td = roundedRectSdf(p, tCenter, tHalf, tRad);
+            if (td >= 0.0) continue;
+            float tInside = -td;
+            float tBevel = clamp(tBevelCfg, 4.0, max(min(tHalf.x, tHalf.y) * 0.92, 4.0));
+            activeBlur = tBlurCfg;
+            activeTintOpacity = tTintCfg;
+            activeGlare = tGlareCfg;
+            activeDispersion = tDispCfg;
+            if (tInside < tBevel) {
+                float tt = clamp(tInside / tBevel, 0.0, 1.0);
+                float2 topt = squircleOptics(tt, tRefrCfg);
+                float tgx = smoothRectSdf(p + float2(eps, 0.0), tCenter, tHalf, tRad)
+                          - smoothRectSdf(p - float2(eps, 0.0), tCenter, tHalf, tRad);
+                float tgy = smoothRectSdf(p + float2(0.0, eps), tCenter, tHalf, tRad)
+                          - smoothRectSdf(p - float2(0.0, eps), tCenter, tHalf, tRad);
+                float tglen = max(length(float2(tgx, tgy)), 1e-4);
+                float tDefl = topt.x * tBevel * (0.95 + 0.65 * tRefrCfg);
+                mag = topt.x;
+                nz = topt.y;
+                t = tt;
+                localBevel = tBevel;
+                localInside = tInside;
+                grad = float2(tgx, tgy) / tglen;
+                activeDeflectPx = tDefl;
+            }
+            break;
         }
-        float2 tHalf = tb.zw * 0.5;
-        float2 tCenter = tb.xy + tHalf;
-        float tRad = clamp(tileMeta[i].x, 0.0, min(tHalf.x, tHalf.y));
-        float td = roundedRectSdf(p, tCenter, tHalf, tRad);
-        if (td >= 0.0) continue;
-        float tInside = -td;
-        float tBevel = clamp(tBevelCfg, 4.0, max(min(tHalf.x, tHalf.y) * 0.92, 4.0));
-        activeBlur = tBlurCfg;
-        activeTintOpacity = tTintCfg;
-        activeGlare = tGlareCfg;
-        activeDispersion = tDispCfg;
-        if (tInside < tBevel) {
-            float tt = clamp(tInside / tBevel, 0.0, 1.0);
-            float2 topt = squircleOptics(tt, tRefrCfg);
-            float tgx = smoothRectSdf(p + float2(eps, 0.0), tCenter, tHalf, tRad)
-                      - smoothRectSdf(p - float2(eps, 0.0), tCenter, tHalf, tRad);
-            float tgy = smoothRectSdf(p + float2(0.0, eps), tCenter, tHalf, tRad)
-                      - smoothRectSdf(p - float2(0.0, eps), tCenter, tHalf, tRad);
-            float tglen = max(length(float2(tgx, tgy)), 1e-4);
-            float tDefl = topt.x * tBevel * (0.95 + 0.65 * tRefrCfg);
-            mag = topt.x;
-            nz = topt.y;
-            t = tt;
-            localBevel = tBevel;
-            localInside = tInside;
-            grad = float2(tgx, tgy) / tglen;
-            activeDeflectPx = tDefl;
+    } else {
+        float tensionMode = dragParams.y;
+        float smoothK = max(dragParams.z, 6.0);
+        float mergeActive = saturate(dragParams.w);
+        float pad = (tensionMode > 0.5) ? max(smoothK * 1.6, 16.0) : 0.0;
+
+        float2 dHalf = dragBounds.zw * 0.5;
+        float2 dCenter = dragBounds.xy + dHalf;
+        float dRad = clamp(dragParams.x, 0.0, min(dHalf.x, dHalf.y));
+        float dragD = roundedRectSdf(p, dCenter, dHalf, dRad);
+
+        float minTileD = 1e6;
+        int bestIdx = -1;
+        for (int i = 0; i < tileCount; ++i) {
+            float4 tb = tileBounds[i];
+            if (p.x < tb.x - pad || p.y < tb.y - pad || p.x > tb.x + tb.z + pad || p.y > tb.y + tb.w + pad) {
+                continue;
+            }
+            float2 tHalf = tb.zw * 0.5;
+            float2 tCenter = tb.xy + tHalf;
+            float tRad = clamp(tileMeta[i].x, 0.0, min(tHalf.x, tHalf.y));
+            float td = roundedRectSdf(p, tCenter, tHalf, tRad);
+            if (td < minTileD) {
+                minTileD = td;
+                bestIdx = i;
+            }
         }
-        break;
+
+        if (tensionMode > 1.5 && bestIdx >= 0) {
+            // Mode 2: Tension -> polynomial smooth-min metaball fusion with dynamic neck optics.
+            float4 tb = tileBounds[bestIdx];
+            float2 tHalf = tb.zw * 0.5;
+            float2 tCenter = tb.xy + tHalf;
+            float tRad = clamp(tileMeta[bestIdx].x, 0.0, min(tHalf.x, tHalf.y));
+
+            float closeBlend = (mergeActive > 0.5 || (minTileD < smoothK * 0.65 && dragD < smoothK * 0.65)) ? 1.0 : 0.0;
+            float kMerge = smoothK * (0.85 + 0.45 * mergeActive);
+            float effectiveD;
+            float neck = 0.0;
+            if (closeBlend > 0.5) {
+                effectiveD = sminPoly(minTileD, dragD, kMerge);
+                neck = saturate(1.0 - abs(minTileD - dragD) / max(smoothK, 1.0))
+                     * saturate(1.0 - max(minTileD, dragD) / max(smoothK, 1.0));
+            } else {
+                float repelAmt = smoothstep(smoothK, 0.0, dragD) * smoothK * 0.18;
+                float repelledTileD = minTileD + repelAmt;
+                effectiveD = min(repelledTileD, dragD);
+            }
+
+            if (effectiveD < 0.0) {
+                float fInside = -effectiveD;
+                float minHalf = min(min(tHalf.x, tHalf.y), min(dHalf.x, dHalf.y));
+                float effBevel = clamp(tBevelCfg * (1.0 + 0.38 * neck), 4.0, max(minHalf * 0.92, 4.0));
+                float effRefr = tRefrCfg * (1.0 + 0.45 * neck);
+                float effDisp = clamp(tDispCfg * (1.0 + 0.40 * neck), 0.0, 10.0);
+                activeBlur = tBlurCfg;
+                activeTintOpacity = tTintCfg;
+                activeGlare = tGlareCfg;
+                activeDispersion = effDisp;
+                if (fInside < effBevel) {
+                    float ft = clamp(fInside / effBevel, 0.0, 1.0);
+                    float2 fopt = squircleOptics(ft, effRefr);
+                    float fgx, fgy;
+                    if (closeBlend > 0.5) {
+                        float fxP = sminPoly(
+                            smoothRectSdf(p + float2(eps, 0.0), tCenter, tHalf, tRad),
+                            smoothRectSdf(p + float2(eps, 0.0), dCenter, dHalf, dRad),
+                            kMerge
+                        );
+                        float fxM = sminPoly(
+                            smoothRectSdf(p - float2(eps, 0.0), tCenter, tHalf, tRad),
+                            smoothRectSdf(p - float2(eps, 0.0), dCenter, dHalf, dRad),
+                            kMerge
+                        );
+                        float fyP = sminPoly(
+                            smoothRectSdf(p + float2(0.0, eps), tCenter, tHalf, tRad),
+                            smoothRectSdf(p + float2(0.0, eps), dCenter, dHalf, dRad),
+                            kMerge
+                        );
+                        float fyM = sminPoly(
+                            smoothRectSdf(p - float2(0.0, eps), tCenter, tHalf, tRad),
+                            smoothRectSdf(p - float2(0.0, eps), dCenter, dHalf, dRad),
+                            kMerge
+                        );
+                        fgx = fxP - fxM;
+                        fgy = fyP - fyM;
+                    } else if (dragD <= minTileD) {
+                        fgx = smoothRectSdf(p + float2(eps, 0.0), dCenter, dHalf, dRad)
+                            - smoothRectSdf(p - float2(eps, 0.0), dCenter, dHalf, dRad);
+                        fgy = smoothRectSdf(p + float2(0.0, eps), dCenter, dHalf, dRad)
+                            - smoothRectSdf(p - float2(0.0, eps), dCenter, dHalf, dRad);
+                    } else {
+                        fgx = smoothRectSdf(p + float2(eps, 0.0), tCenter, tHalf, tRad)
+                            - smoothRectSdf(p - float2(eps, 0.0), tCenter, tHalf, tRad);
+                        fgy = smoothRectSdf(p + float2(0.0, eps), tCenter, tHalf, tRad)
+                            - smoothRectSdf(p - float2(0.0, eps), tCenter, tHalf, tRad);
+                    }
+                    float fglen = max(length(float2(fgx, fgy)), 1e-4);
+                    mag = fopt.x;
+                    nz = fopt.y;
+                    t = ft;
+                    localBevel = effBevel;
+                    localInside = fInside;
+                    grad = float2(fgx, fgy) / fglen;
+                    activeDeflectPx = fopt.x * effBevel * (0.95 + 0.65 * effRefr);
+                }
+            }
+        } else if (dragD < 0.0) {
+            // Dragged floating glass lens with slightly enhanced thickness.
+            float dInside = -dragD;
+            float dBevel = clamp(tBevelCfg * 1.12, 4.0, max(min(dHalf.x, dHalf.y) * 0.92, 4.0));
+            float dRefr = tRefrCfg * 1.15;
+            activeBlur = tBlurCfg;
+            activeTintOpacity = tTintCfg;
+            activeGlare = tGlareCfg;
+            activeDispersion = tDispCfg;
+            if (dInside < dBevel) {
+                float dt = clamp(dInside / dBevel, 0.0, 1.0);
+                float2 dopt = squircleOptics(dt, dRefr);
+                float dgx = smoothRectSdf(p + float2(eps, 0.0), dCenter, dHalf, dRad)
+                          - smoothRectSdf(p - float2(eps, 0.0), dCenter, dHalf, dRad);
+                float dgy = smoothRectSdf(p + float2(0.0, eps), dCenter, dHalf, dRad)
+                          - smoothRectSdf(p - float2(0.0, eps), dCenter, dHalf, dRad);
+                float dglen = max(length(float2(dgx, dgy)), 1e-4);
+                mag = dopt.x;
+                nz = dopt.y;
+                t = dt;
+                localBevel = dBevel;
+                localInside = dInside;
+                grad = float2(dgx, dgy) / dglen;
+                activeDeflectPx = dopt.x * dBevel * (0.95 + 0.65 * dRefr);
+            }
+        } else if (bestIdx >= 0) {
+            // Mode 1 (repel) or Mode 0 (plain) stationary tile.
+            float4 tb = tileBounds[bestIdx];
+            float2 tHalf = tb.zw * 0.5;
+            float2 tCenter = tb.xy + tHalf;
+            float tRad = clamp(tileMeta[bestIdx].x, 0.0, min(tHalf.x, tHalf.y));
+            float repelFactor = 0.0;
+            float effTd = minTileD;
+            if (tensionMode > 0.5 && dragD > 0.0 && minTileD < smoothK) {
+                repelFactor = smoothstep(smoothK, 0.0, dragD);
+                effTd = minTileD + repelFactor * smoothK * 0.30;
+            }
+            if (effTd < 0.0) {
+                float tInside = -effTd;
+                float tBevel = clamp(tBevelCfg * (1.0 + 0.35 * repelFactor), 4.0, max(min(tHalf.x, tHalf.y) * 0.92, 4.0));
+                float tRefr = tRefrCfg * (1.0 + 0.35 * repelFactor);
+                activeBlur = tBlurCfg;
+                activeTintOpacity = tTintCfg;
+                activeGlare = tGlareCfg;
+                activeDispersion = tDispCfg;
+                if (tInside < tBevel) {
+                    float tt = clamp(tInside / tBevel, 0.0, 1.0);
+                    float2 topt = squircleOptics(tt, tRefr);
+                    float tgx = smoothRectSdf(p + float2(eps, 0.0), tCenter, tHalf, tRad)
+                              - smoothRectSdf(p - float2(eps, 0.0), tCenter, tHalf, tRad);
+                    float tgy = smoothRectSdf(p + float2(0.0, eps), tCenter, tHalf, tRad)
+                              - smoothRectSdf(p - float2(0.0, eps), tCenter, tHalf, tRad);
+                    float tglen = max(length(float2(tgx, tgy)), 1e-4);
+                    mag = topt.x;
+                    nz = topt.y;
+                    t = tt;
+                    localBevel = tBevel;
+                    localInside = tInside;
+                    grad = float2(tgx, tgy) / tglen;
+                    activeDeflectPx = topt.x * tBevel * (0.95 + 0.65 * tRefr);
+                }
+            }
+        }
     }
 
     // 3. Live motion-aware screen sampling + 6-band spectral dispersion.
-    float mScale = max(motionInfo.y, 0.01);
+    float2 mScale = max(motionInfo.yz, float2(0.01, 0.01));
     float2 screenPos = panelRect.xy + pHalf + (p - pHalf) * mScale + float2(0.0, motionInfo.x);
     float2 monSize = max(monitorInfo.zw, float2(1.0, 1.0));
     float2 offsetPx = -grad * activeDeflectPx;
@@ -304,6 +486,8 @@ pub(super) struct GlassParamsCbuf {
     pub tile_optical1: [f32; 4],
     pub tile_optical2: [f32; 4],
     pub motion_info: [f32; 4],
+    pub drag_bounds: [f32; 4],
+    pub drag_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -367,5 +551,18 @@ pub(super) fn compile_hlsl(entry: &[u8], profile: &[u8]) -> Result<ID3DBlob, Str
 pub(super) fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
     unsafe {
         std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hlsl_vs_and_ps_compile_cleanly() {
+        let vs = compile_hlsl(b"vs_main\0", b"vs_5_0\0").expect("vs_main should compile");
+        let ps = compile_hlsl(b"ps_main\0", b"ps_5_0\0").expect("ps_main should compile");
+        assert!(!blob_bytes(&vs).is_empty());
+        assert!(!blob_bytes(&ps).is_empty());
     }
 }

@@ -288,11 +288,9 @@ fn five_rail_items_switch_views_and_open_actions() {
     let (search_x, search_y) = rect_center(&geometry.rail_item_rect(RailItem::Search));
     assert!(app.on_lbutton_down(search_x, search_y, false, false));
     assert!(app.on_lbutton_up(search_x, search_y));
-    assert!(!app.windows_search_pending);
-    assert_eq!(app.nav_panel, NavPanel::Search);
-    assert!(app.on_lbutton_down(search_x, search_y, false, false));
-    assert!(app.on_lbutton_up(search_x, search_y));
+    assert!(app.windows_search_pending);
     assert_eq!(app.nav_panel, NavPanel::Closed);
+    app.windows_search_pending = false;
 
     {
         let (item, panel) = (RailItem::Power, NavPanel::Power);

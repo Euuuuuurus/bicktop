@@ -170,10 +170,18 @@ impl TimeBucket {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstalledAppEntry {
+    pub title: String,
+    pub target: String,
+    pub modified_ms: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ListViewEntry {
     pub tile_index: usize,
     pub title: String,
     pub category: ListCategory,
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -338,18 +346,49 @@ pub fn build_list_view(
     descending: bool,
     now_unix_ms: u64,
 ) -> ListViewModel {
+    build_list_view_with_installed_apps(board, &[], mode, descending, now_unix_ms)
+}
+
+/// Build the grouped list combining pinned tiles with all unpinned installed
+/// Windows & Microsoft Store apps (`tile_index >= board.tiles.len()`).
+#[must_use]
+pub fn build_list_view_with_installed_apps(
+    board: &TileBoard,
+    installed_apps: &[InstalledAppEntry],
+    mode: ListSortMode,
+    descending: bool,
+    now_unix_ms: u64,
+) -> ListViewModel {
     let modified = board
         .tiles
         .iter()
         .map(modified_time_for_tile)
         .collect::<Vec<_>>();
-    build_list_view_with_times(board, mode, descending, now_unix_ms, &modified)
+    build_list_view_with_times_and_apps(
+        board,
+        installed_apps,
+        mode,
+        descending,
+        now_unix_ms,
+        &modified,
+    )
 }
 
 /// Deterministic variant used by unit tests and PNG scenarios.
 #[must_use]
 pub fn build_list_view_with_times(
     board: &TileBoard,
+    mode: ListSortMode,
+    descending: bool,
+    now_unix_ms: u64,
+    modified_unix_ms: &[Option<u64>],
+) -> ListViewModel {
+    build_list_view_with_times_and_apps(board, &[], mode, descending, now_unix_ms, modified_unix_ms)
+}
+
+fn build_list_view_with_times_and_apps(
+    board: &TileBoard,
+    installed_apps: &[InstalledAppEntry],
     mode: ListSortMode,
     descending: bool,
     now_unix_ms: u64,
@@ -376,12 +415,17 @@ pub fn build_list_view_with_times(
             .map(|(key, label)| (key, label, Vec::new())),
     );
 
+    let mut seen_targets = std::collections::HashSet::with_capacity(board.tiles.len());
+    let mut seen_titles = std::collections::HashSet::with_capacity(board.tiles.len());
     for (index, tile) in board.tiles.iter().enumerate() {
         let title = tile.display_title();
+        seen_targets.insert(crate::normalize_target_key(&tile.target));
+        seen_titles.insert(title.trim().to_ascii_lowercase());
         let entry = ListViewEntry {
             tile_index: index,
             title: title.clone(),
             category: ListCategory::for_tile(tile),
+            pinned: true,
         };
         let (key, label) = match mode {
             ListSortMode::Type => (
@@ -399,6 +443,56 @@ pub fn build_list_view_with_times(
             }
             ListSortMode::RecentUse => {
                 let bucket = time_bucket(tile.last_opened_unix_ms, now_unix_ms);
+                (bucket.order().to_string(), bucket.label().to_owned())
+            }
+        };
+        if let Some((_, stored_label, entries)) = buckets
+            .iter_mut()
+            .find(|(candidate_key, _, _)| *candidate_key == key)
+        {
+            if stored_label.is_empty() {
+                *stored_label = label;
+            }
+            entries.push(entry);
+        }
+    }
+
+    let base_idx = board.tiles.len();
+    for (app_idx, app) in installed_apps.iter().enumerate() {
+        let trimmed_title = app.title.trim();
+        let trimmed_target = app.target.trim();
+        if trimmed_title.is_empty() || trimmed_target.is_empty() {
+            continue;
+        }
+        let target_key = crate::normalize_target_key(trimmed_target);
+        let title_key = trimmed_title.to_ascii_lowercase();
+        if seen_targets.contains(&target_key) || seen_titles.contains(&title_key) {
+            continue;
+        }
+        seen_targets.insert(target_key);
+        seen_titles.insert(title_key);
+        let entry = ListViewEntry {
+            tile_index: base_idx + app_idx,
+            title: trimmed_title.to_owned(),
+            category: ListCategory::Application,
+            pinned: false,
+        };
+        let (key, label) = match mode {
+            ListSortMode::Type => (
+                entry.category.order().to_string(),
+                entry.category.label().to_owned(),
+            ),
+            ListSortMode::NameInitial => {
+                let group = list_group_for_text(trimmed_title);
+                (group.clone(), group)
+            }
+            ListSortMode::ModifiedTime => {
+                let ts = (app.modified_ms > 0).then_some(app.modified_ms);
+                let bucket = time_bucket(ts, now_unix_ms);
+                (bucket.order().to_string(), bucket.label().to_owned())
+            }
+            ListSortMode::RecentUse => {
+                let bucket = time_bucket(None, now_unix_ms);
                 (bucket.order().to_string(), bucket.label().to_owned())
             }
         };
@@ -696,5 +790,39 @@ mod tests {
                 .any(|item| item.label == 'A' && item.group_index.is_none())
         );
         assert_eq!(index.last().map(|item| item.label), Some('#'));
+    }
+
+    #[test]
+    fn installed_apps_merge_and_deduplicate_against_pinned_tiles() {
+        let board = sample_board();
+        let apps = vec![
+            InstalledAppEntry {
+                title: "Codex".to_owned(),
+                target: "shell:AppsFolder\\OpenAI.Codex_123!App".to_owned(),
+                modified_ms: 0,
+            },
+            // Duplicate by title of an existing pinned tile in sample_board
+            InstalledAppEntry {
+                title: board.tiles[0].display_title(),
+                target: "shell:AppsFolder\\Dup.App!App".to_owned(),
+                modified_ms: 0,
+            },
+        ];
+        let model = build_list_view_with_installed_apps(
+            &board,
+            &apps,
+            ListSortMode::NameInitial,
+            false,
+            1_800_000_000_000,
+        );
+        let codex = model
+            .groups
+            .iter()
+            .flat_map(|g| g.entries.iter())
+            .find(|e| e.title == "Codex")
+            .expect("Codex should appear in list view");
+        assert!(!codex.pinned);
+        assert_eq!(codex.tile_index, board.tiles.len());
+        assert_eq!(model.entry_count(), board.tiles.len() + 1);
     }
 }

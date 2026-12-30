@@ -19,6 +19,23 @@ pub(crate) struct TileLensRect {
     pub radius_px: f32,
 }
 
+/// Physical pixel rectangle and surface-tension parameters for the actively
+/// dragged Liquid Glass tile passed to the GPU shader.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DragGlassLens {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub radius_px: f32,
+    /// 0.0 = plain floating lens, 1.0 = repel deformation, 2.0 = tension -> metaball fusion
+    pub tension_mode: f32,
+    /// Smoothing radius in px for repel/fusion interaction
+    pub smooth_k_px: f32,
+    /// Extra merge boost [0.0..1.0] when over a valid folder-merge target
+    pub merge_active: f32,
+}
+
 /// Complete live backdrop material parameters shared across `Presenter`,
 /// `LiveLiquidGlassRenderer`, and `Windows.UI.Composition`.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +56,7 @@ pub(crate) struct BackdropMaterial {
     pub tile_glare_intensity: f32,
     pub tile_tint_opacity: f32,
     pub tile_lenses: Vec<TileLensRect>,
+    pub drag_glass: Option<DragGlassLens>,
 }
 
 /// Exact signed distance to a centered rounded rectangle.

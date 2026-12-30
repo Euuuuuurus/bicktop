@@ -60,8 +60,8 @@ impl<'a> Painter<'a> {
                 .PushAxisAlignedClip(&content, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
         let result = (|| -> Result<(), String> {
-            if model.tile_board.tiles.is_empty() {
-                return self.text_center("暂无磁贴", QUIET_HEADING, NAV_MUTED, content);
+            if model.tile_board.tiles.is_empty() && model.installed_apps.is_empty() {
+                return self.text_center("暂无磁贴或已安装应用", QUIET_HEADING, NAV_MUTED, content);
             }
             for group_layout in &geometry.layout.groups {
                 let group = model.list_model.groups.get(group_layout.group_index);
@@ -125,10 +125,23 @@ impl<'a> Painter<'a> {
                     if row.bottom <= content.top || row.top >= content.bottom {
                         continue;
                     }
-                    let Some(tile) = model.tile_board.tiles.get(entry_layout.tile_index) else {
-                        continue;
-                    };
-                    let title = tile.display_title();
+                    let (title, target, kind, is_pinned) =
+                        if let Some(tile) = model.tile_board.tiles.get(entry_layout.tile_index) {
+                            (tile.display_title(), tile.target.as_str(), tile.kind, true)
+                        } else if let Some(app_idx) = entry_layout
+                            .tile_index
+                            .checked_sub(model.tile_board.tiles.len())
+                            && let Some(app) = model.installed_apps.get(app_idx)
+                        {
+                            (
+                                app.title.clone(),
+                                app.target.as_str(),
+                                TileSourceKind::Application,
+                                false,
+                            )
+                        } else {
+                            continue;
+                        };
                     let selected = model.selection.is_selected(entry_layout.tile_index);
                     let focused = model.selection.focused() == Some(entry_layout.tile_index);
                     let hovered = model.hovered_list_tile == Some(entry_layout.tile_index);
@@ -165,14 +178,15 @@ impl<'a> Painter<'a> {
                     self.draw_icon_or_fallback(
                         model.icons,
                         IconDraw {
-                            target: &tile.target,
-                            kind: tile.kind,
+                            target,
+                            kind,
                             title: &title,
                             bounds: icon,
                             accent,
                             display_dip: NAV_LIST_ICON_DIP,
                         },
                     )?;
+                    let badge_reserve = if is_pinned { 10.0 } else { 44.0 };
                     let text_spec = TextSpec::ui(NAV_LIST_FONT_DIP, WEIGHT_NORMAL);
                     self.text_left(
                         &title,
@@ -185,10 +199,23 @@ impl<'a> Painter<'a> {
                         rect(
                             icon.right + self.px(10.0),
                             row.top,
-                            row.right - self.px(10.0),
+                            row.right - self.px(badge_reserve),
                             row.bottom,
                         ),
                     )?;
+                    if !is_pinned {
+                        self.text_right(
+                            "未固定",
+                            TextSpec::ui(11.0, WEIGHT_NORMAL),
+                            fade(NAV_MUTED, 0.72),
+                            rect(
+                                row.right - self.px(44.0),
+                                row.top,
+                                row.right - self.px(8.0),
+                                row.bottom,
+                            ),
+                        )?;
+                    }
                     if model.keyboard_focus_visible
                         && model.shell_focus_target == ShellFocusTarget::Canvas
                         && focused

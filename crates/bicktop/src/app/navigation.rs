@@ -85,10 +85,13 @@ impl App {
             self.settings_open_requested = true;
             return true;
         }
+        if item == RailItem::Search {
+            self.request_windows_search();
+            return true;
+        }
         let panel = match item {
-            RailItem::Search => NavPanel::Search,
             RailItem::Power => NavPanel::Power,
-            RailItem::Settings | RailItem::Tiles | RailItem::List => {
+            RailItem::Search | RailItem::Settings | RailItem::Tiles | RailItem::List => {
                 return true;
             }
         };
@@ -319,7 +322,7 @@ impl App {
     }
 
     pub fn open_start_search(&mut self) {
-        self.open_nav_panel(NavPanel::Search);
+        self.request_windows_search();
     }
 
     pub(super) fn execute_power_row(&mut self, row_index: usize) -> bool {
@@ -375,7 +378,8 @@ impl App {
         }
         let panel = self.nav_panel;
         if panel == NavPanel::Search {
-            if self.handle_sys_search_lbutton_down(x, y) {
+            if self.handle_sys_search_lbutton_down(x, y) || geometry.nav_panel_contains(panel, x, y)
+            {
                 return true;
             }
             let starts_on_canvas_target = self.run_mode == RunMode::Start

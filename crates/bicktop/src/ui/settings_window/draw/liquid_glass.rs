@@ -219,6 +219,15 @@ pub(super) fn draw_tile_glass_section(
     if !settings.tile_liquid_glass {
         return;
     }
+    switch_ctrl(
+        draw,
+        layout,
+        SettingsControlId::TileGlassTensionSwitch,
+        settings.tile_glass_tension,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
     if draw_corner {
         draw_slider(
             draw,

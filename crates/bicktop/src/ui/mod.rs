@@ -1,3 +1,4 @@
+pub mod import_dialog;
 pub mod list_view;
 pub mod onboarding;
 pub mod onboarding_demos;

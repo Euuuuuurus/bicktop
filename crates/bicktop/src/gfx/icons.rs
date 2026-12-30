@@ -54,7 +54,7 @@ const COMPLETION_QUEUE_CAPACITY: usize = 256;
 const MODIFIED_PROBE_TTL_MS: u64 = 1_500;
 const MODIFIED_PROBE_LIMIT: usize = 1024;
 const PLACEHOLDER_FALLBACK_ACCENT: [u8; 3] = [38, 116, 172];
-const ICON_EXTRACTOR_VERSION: u16 = 3;
+const ICON_EXTRACTOR_VERSION: u16 = 4;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct IconLookupKey {
@@ -582,9 +582,10 @@ use image::{load_icon, validate_icon_dimensions};
 fn finalize_icon_pixels(
     width: u32,
     height: u32,
-    mut pixels: Vec<u8>,
+    pixels: Vec<u8>,
     max_side: u16,
 ) -> Option<IconPixels> {
+    let (width, height, mut pixels) = normalize_jumbo_corner_icon(width, height, pixels);
     validate_icon_dimensions(width, height, max_side)?;
     let expected = usize::try_from(width)
         .ok()?
@@ -632,6 +633,133 @@ fn finalize_icon_pixels(
         pixels,
         accent,
     })
+}
+
+/// Detects Windows `SHIL_JUMBO` artifacts where legacy apps (e.g. Magpie)
+/// draw a tiny 16–64 px icon in the top-left corner of a 256×256 canvas,
+/// crops tightly with symmetric padding, and bilinearly rescales centered.
+pub(super) fn normalize_jumbo_corner_icon(
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+) -> (u32, u32, Vec<u8>) {
+    let expected = match (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(BGRA_BYTES_PER_PIXEL))
+    {
+        Some(n) if pixels.len() == n && width >= 64 && height >= 64 => n,
+        _ => return (width, height, pixels),
+    };
+    let _ = expected;
+    let (mut min_x, mut min_y) = (width, height);
+    let (mut max_x, mut max_y) = (0_u32, 0_u32);
+    let mut found = false;
+    for y in 0..height {
+        let row = y as usize * width as usize;
+        for x in 0..width {
+            let a = pixels[(row + x as usize) * 4 + 3];
+            if a > 16 {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+                found = true;
+            }
+        }
+    }
+    if !found {
+        return (width, height, pixels);
+    }
+    let content_w = max_x - min_x + 1;
+    let content_h = max_y - min_y + 1;
+    let is_tiny_top_left = content_w <= width * 45 / 100
+        && content_h <= height * 45 / 100
+        && max_x < width * 60 / 100
+        && max_y < height * 60 / 100;
+    if !is_tiny_top_left {
+        return (width, height, pixels);
+    }
+    let side = content_w.max(content_h) as f32;
+    let pad = (side * 0.08).max(1.0);
+    let src_side = side + pad * 2.0;
+    let cx = (min_x as f32 + max_x as f32 + 1.0) * 0.5;
+    let cy = (min_y as f32 + max_y as f32 + 1.0) * 0.5;
+    let src_left = cx - src_side * 0.5;
+    let src_top = cy - src_side * 0.5;
+    let mut out = vec![0_u8; pixels.len()];
+    let wf = width as f32;
+    let hf = height as f32;
+    for dy in 0..height {
+        let sy = src_top + ((dy as f32 + 0.5) / hf) * src_side - 0.5;
+        let y0 = sy.floor() as i32;
+        let y1 = y0 + 1;
+        let fy = sy - y0 as f32;
+        for dx in 0..width {
+            let sx = src_left + ((dx as f32 + 0.5) / wf) * src_side - 0.5;
+            let x0 = sx.floor() as i32;
+            let x1 = x0 + 1;
+            let fx = sx - x0 as f32;
+            let sample = |px: i32, py: i32| -> [f32; 4] {
+                if px < 0 || py < 0 || px >= width as i32 || py >= height as i32 {
+                    return [0.0; 4];
+                }
+                let off = (py as usize * width as usize + px as usize) * 4;
+                [
+                    f32::from(pixels[off]),
+                    f32::from(pixels[off + 1]),
+                    f32::from(pixels[off + 2]),
+                    f32::from(pixels[off + 3]),
+                ]
+            };
+            let c00 = sample(x0, y0);
+            let c10 = sample(x1, y0);
+            let c01 = sample(x0, y1);
+            let c11 = sample(x1, y1);
+            let out_off = (dy as usize * width as usize + dx as usize) * 4;
+            for ch in 0..4 {
+                let top = c00[ch] + (c10[ch] - c00[ch]) * fx;
+                let bot = c01[ch] + (c11[ch] - c01[ch]) * fx;
+                out[out_off + ch] = (top + (bot - top) * fy).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    (width, height, out)
+}
+
+#[cfg(test)]
+mod jumbo_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_tiny_top_left_jumbo_icon_to_centered_canvas() {
+        let (w, h) = (256_u32, 256_u32);
+        let mut pixels = vec![0_u8; (w * h * 4) as usize];
+        for y in 4..36 {
+            for x in 4..36 {
+                let off = (y as usize * w as usize + x as usize) * 4;
+                pixels[off..off + 4].copy_from_slice(&[240, 120, 40, 255]);
+            }
+        }
+        let (nw, nh, out) = normalize_jumbo_corner_icon(w, h, pixels);
+        assert_eq!((nw, nh), (256, 256));
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = (w, 0, h, 0);
+        for y in 0..h {
+            for x in 0..w {
+                if out[(y as usize * w as usize + x as usize) * 4 + 3] > 128 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        assert!(max_x - min_x > 180, "width span {}", max_x - min_x);
+        assert!(max_y - min_y > 180, "height span {}", max_y - min_y);
+        let cx = (min_x + max_x) / 2;
+        let cy = (min_y + max_y) / 2;
+        assert!((cx as i32 - 128).abs() <= 4);
+        assert!((cy as i32 - 128).abs() <= 4);
+    }
 }
 
 struct BitmapGuard(windows::Win32::Graphics::Gdi::HBITMAP);

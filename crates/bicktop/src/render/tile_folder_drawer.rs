@@ -119,7 +119,7 @@ impl<'a> Painter<'a> {
             self.px(1.0).max(1.0),
         );
         self.text_center(
-            "导入模式已开启 · 可拖入多个文件 · 按 Win 键退出",
+            "固定模式已开启 · 可拖入多个文件 · 按 Win 键退出",
             SMALL_BOLD,
             TEXT_PRIMARY,
             bounds,

@@ -257,6 +257,10 @@ impl SettingsWindowState {
                 self.clamp_scroll();
                 self.save_and_notify();
             }
+            SettingsControlId::TileGlassTensionSwitch => {
+                self.settings.tile_glass_tension = !self.settings.tile_glass_tension;
+                self.save_and_notify();
+            }
             SettingsControlId::TileDragAvoidanceSwitch => {
                 self.settings.tile_drag_avoidance = !self.settings.tile_drag_avoidance;
                 self.save_and_notify();
@@ -381,8 +385,9 @@ impl SettingsWindowState {
                 self.settings.launch_on_startup = !self.settings.launch_on_startup;
                 self.save_and_notify();
             }
-            SettingsControlId::ContextMenuSwitch => {
-                self.settings.context_menu_enabled = !self.settings.context_menu_enabled;
+            SettingsControlId::ContextMenuScope(scope) => {
+                self.settings.context_menu_scope = scope;
+                self.settings.context_menu_enabled = scope.is_enabled();
                 self.save_and_notify();
             }
             SettingsControlId::StartWinKeySwitch => {

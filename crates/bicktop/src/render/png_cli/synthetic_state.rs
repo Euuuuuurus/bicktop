@@ -102,6 +102,7 @@ pub(super) fn synthetic_active_tile_drag(
         reorder_elapsed_ms: elapsed,
         reorder_duration_ms: duration,
         autoscroll_speed_dip_per_second: 0.0,
+        ctrl_merge: false,
     })
 }
 
@@ -138,6 +139,7 @@ pub(super) fn synthetic_new_group_tile_drag(
         reorder_elapsed_ms: elapsed,
         reorder_duration_ms: duration,
         autoscroll_speed_dip_per_second: 0.0,
+        ctrl_merge: false,
     })
 }
 

@@ -81,6 +81,7 @@ pub(super) fn try_handle(
 }
 
 pub(super) fn close_all() {
+    crate::ui::import_dialog::close_all();
     crate::ui::onboarding::close_all();
     crate::ui::tile_color_dialog::close_all();
     crate::ui::tile_icon_dialog::close_all();

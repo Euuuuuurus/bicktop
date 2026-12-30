@@ -37,21 +37,25 @@ pub(super) fn draw_mode_and_summon(
     switch_ctrl(
         draw,
         layout,
-        SettingsControlId::ContextMenuSwitch,
-        settings.context_menu_enabled,
-        hovered,
-        pressed,
-        accent_rgb,
-    );
-    switch_ctrl(
-        draw,
-        layout,
         SettingsControlId::StartWinKeySwitch,
         settings.start_win_key_enabled,
         hovered,
         pressed,
         accent_rgb,
     );
+    for scope in bicktop_core::ContextMenuScope::ALL {
+        choice(
+            draw,
+            text,
+            layout,
+            settings.context_menu_scope == scope,
+            SettingsControlId::ContextMenuScope(scope),
+            scope.label(),
+            hovered,
+            pressed,
+            accent_rgb,
+        );
+    }
     for hotkey in bicktop_core::StartHotkey::ALL {
         choice(
             draw,

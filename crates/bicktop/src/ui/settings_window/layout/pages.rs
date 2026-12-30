@@ -188,7 +188,6 @@ pub(super) fn build_theme(builder: &mut LayoutBuilder, settings: &Settings) {
                 builder.swatch_grid(true, SETTINGS_TINT_COLOR_PRESETS.len());
                 builder.sub_gap();
             }
-            build_tile_glass_section(builder, settings, true);
         }
     }
     builder.end_group();
@@ -217,6 +216,11 @@ fn build_tile_glass_section(
             if include_corner {
                 builder.slider_row(SettingsControlId::CornerSlider, "磁贴圆角");
             }
+            builder.switch_row(
+                SettingsControlId::TileGlassTensionSwitch,
+                "液态张力（排斥 / 融合）",
+                Some("拖动靠近时排斥形变，按住 Ctrl 叠合时液态融合为文件夹"),
+            );
             builder.slider_row(SettingsControlId::TileGlassBevelSlider, "磁贴折射厚度");
             builder.slider_row(SettingsControlId::TileGlassRefractionSlider, "磁贴折射系数");
             builder.slider_row(SettingsControlId::TileGlassDispersionSlider, "磁贴色散增益");

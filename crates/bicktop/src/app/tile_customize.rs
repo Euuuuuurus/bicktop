@@ -368,7 +368,12 @@ fn copy_custom_icon(source: &Path, tile_id: &str) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
-fn pick_paths(owner: HWND, folder: bool, image_filter: bool, multi_select: bool) -> Vec<PathBuf> {
+pub(crate) fn pick_paths(
+    owner: HWND,
+    folder: bool,
+    image_filter: bool,
+    multi_select: bool,
+) -> Vec<PathBuf> {
     if cfg!(test) {
         return Vec::new();
     }

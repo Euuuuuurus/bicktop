@@ -38,7 +38,7 @@ impl<'a> Painter<'a> {
         let mut drag_from_board: Option<TileBoard> = None;
         let mut drag_to_board: Option<TileBoard> = None;
         if let Some(drag) = active_drag {
-            let avoid = model.settings.tile_drag_avoidance;
+            let avoid = model.settings.tile_drag_avoidance && !drag.ctrl_merge;
             drag_from_board = Some(board_for_drag_target(
                 current_board,
                 drag.source_index,
@@ -226,6 +226,11 @@ impl<'a> Painter<'a> {
                 continue;
             }
             let visual = self.canvas_tile_visual(model, tile, tile_index, bounds, true);
+            let is_merge_target = active_drag.is_some_and(|d| {
+                d.target
+                    .as_ref()
+                    .is_some_and(|t| t.merge_into_folder && t.target_index == Some(tile_index))
+            });
             let (press_scale, press_shadow) = model.press_scale_for_tile(&tile.id);
             let group_drag_opacity = if active_group_drag
                 .is_some_and(|drag| drag.source_group_id == display_tile.group)
@@ -244,6 +249,22 @@ impl<'a> Painter<'a> {
                         visual,
                         size_visual,
                     )
+                } else if is_merge_target && !model.settings.tile_liquid_glass {
+                    let res = self.draw_lifted_canvas_tile(tile, tile_index, visual, 1.08, 0.65);
+                    if res.is_ok() {
+                        let cx = (bounds.left + bounds.right) * 0.5;
+                        let cy = (bounds.top + bounds.bottom) * 0.5;
+                        let hw = (bounds.right - bounds.left) * 0.54;
+                        let hh = (bounds.bottom - bounds.top) * 0.54;
+                        self.round_rect(
+                            rect(cx - hw, cy - hh, cx + hw, cy + hh),
+                            self.px(model.tile_corner_radius_dip).max(self.px(4.0)),
+                            fade(self.accent, 0.14),
+                            fade(self.accent, 0.96),
+                            self.px(2.5).max(2.0),
+                        );
+                    }
+                    res
                 } else if (press_scale - 1.0).abs() > 0.0001 {
                     self.draw_lifted_canvas_tile(
                         tile,
@@ -281,32 +302,51 @@ impl<'a> Painter<'a> {
                     self.draw_accent_drop_bar(bar);
                 }
             } else {
-                let indicator_grid = layout
-                    .placements
-                    .iter()
-                    .find_map(|placement| {
-                        let tile = display_board.tiles.get(placement.tile_index)?;
-                        (tile.id == drag.source_tile_id).then_some(placement.rect)
+                let indicator_grid = if target.merge_into_folder {
+                    target.target_index.and_then(|target_idx| {
+                        let target_id = current_board.tiles.get(target_idx)?.id.as_str();
+                        layout.placements.iter().find_map(|placement| {
+                            let tile = display_board.tiles.get(placement.tile_index)?;
+                            (tile.id == target_id).then_some(placement.rect)
+                        })
                     })
-                    .or_else(|| {
-                        layout
-                            .groups
-                            .iter()
-                            .find(|group| group.group_id == target.group_id)
-                            .map(|group| group.header_rect)
-                    });
+                } else {
+                    layout
+                        .placements
+                        .iter()
+                        .find_map(|placement| {
+                            let tile = display_board.tiles.get(placement.tile_index)?;
+                            (tile.id == drag.source_tile_id).then_some(placement.rect)
+                        })
+                        .or_else(|| {
+                            layout
+                                .groups
+                                .iter()
+                                .find(|group| group.group_id == target.group_id)
+                                .map(|group| group.header_rect)
+                        })
+                };
                 if let Some(indicator_grid) = indicator_grid {
                     let indicator = grid_rect_to_window(grid, indicator_grid, model.scroll);
                     if target.merge_into_folder {
-                        self.round_rect(
-                            indicator,
-                            self.px(6.0),
-                            fade(self.accent, 0.24),
-                            fade(TEXT_PRIMARY, 0.92),
-                            self.px(2.5).max(2.0),
+                        let pill_w = self.px(88.0);
+                        let pill_h = self.px(22.0);
+                        let cx = (indicator.left + indicator.right) * 0.5;
+                        let bottom = indicator.bottom - self.px(6.0);
+                        let pill = rect(
+                            cx - pill_w * 0.5,
+                            bottom - pill_h,
+                            cx + pill_w * 0.5,
+                            bottom,
                         );
-                        let _ =
-                            self.text_center("合并为文件夹", SMALL_BOLD, TEXT_PRIMARY, indicator);
+                        self.round_rect(
+                            pill,
+                            pill_h * 0.5,
+                            fade(color(10, 16, 24), 0.84),
+                            fade(self.accent, 0.92),
+                            self.px(1.5).max(1.0),
+                        );
+                        let _ = self.text_center("合并为文件夹", SMALL_BOLD, TEXT_PRIMARY, pill);
                     } else {
                         self.draw_drag_insertion_indicator(indicator);
                     }

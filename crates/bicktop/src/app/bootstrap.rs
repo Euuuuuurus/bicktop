@@ -197,6 +197,7 @@ impl App {
             hovered_power_row: None,
             pressed_power_row: None,
             list_model,
+            installed_apps: Vec::new(),
             list_sort_open: false,
             hovered_list_control: None,
             pressed_list_control: None,

@@ -216,10 +216,12 @@ fn try_launch_compositor_motion(
         opening,
         duration_ms: app.animation_duration_ms,
         from_offset_y: from_motion.offset_y,
-        from_scale: from_motion.scale,
+        from_scale_x: from_motion.scale_x,
+        from_scale_y: from_motion.scale_y,
         from_opacity: from_motion.opacity,
         to_offset_y: to_motion.offset_y,
-        to_scale: to_motion.scale,
+        to_scale_x: to_motion.scale_x,
+        to_scale_y: to_motion.scale_y,
         to_opacity: to_motion.opacity,
     };
     app.compositor_motion_generation = app.compositor_motion_generation.wrapping_add(1);

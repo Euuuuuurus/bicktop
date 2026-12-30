@@ -26,6 +26,32 @@ impl App {
 
     pub fn open_entry(&mut self, index: usize, _external: bool) {
         let Some(tile) = self.tile_board.tiles.get(index).cloned() else {
+            if let Some((title, target, _, _)) = self.list_item_info(index) {
+                let synthetic = Tile {
+                    id: String::new(),
+                    kind: TileSourceKind::Application,
+                    target,
+                    title_override: Some(title),
+                    size: TileSize::Medium,
+                    group: String::new(),
+                    color_override: None,
+                    custom_color: None,
+                    custom_icon_path: None,
+                    icon_scale_pct: None,
+                    icon_offset_x_pct: 0,
+                    icon_offset_y_pct: 0,
+                    live_enabled: false,
+                    last_opened_unix_ms: None,
+                    start_pin_id: None,
+                    start_pin_missing: false,
+                    grid_col: None,
+                    grid_row: None,
+                    folder_children: Vec::new(),
+                };
+                if self.open_with_shell(&synthetic) {
+                    self.start_hide_requested = self.run_mode == RunMode::Start;
+                }
+            }
             return;
         };
         if tile.kind == TileSourceKind::TileFolder {

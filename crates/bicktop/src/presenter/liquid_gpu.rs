@@ -248,7 +248,18 @@ impl LiveLiquidGlassRenderer {
                 0.0,
                 0.0,
             ],
-            motion_info: [motion.offset_y, motion.scale, 0.0, 0.0],
+            motion_info: [
+                motion.offset_y,
+                motion.scale_x,
+                motion.scale_y,
+                motion.optical_boost,
+            ],
+            drag_bounds: material
+                .drag_glass
+                .map_or([0.0; 4], |d| [d.x, d.y, d.w, d.h]),
+            drag_params: material.drag_glass.map_or([0.0; 4], |d| {
+                [d.radius_px, d.tension_mode, d.smooth_k_px, d.merge_active]
+            }),
         };
         write_cbuf(&self.context, &self.cb_params, &params)?;
 

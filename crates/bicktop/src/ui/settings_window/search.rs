@@ -131,9 +131,19 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::Motion,
     },
     SettingsSearchItem {
-        title: "开始菜单动画与预览",
-        keywords: "start animation slide fade scale spring 滑入 淡入 缩放 弹性 预览",
+        title: "开始菜单动画与预览（含 Q弹果冻）",
+        keywords: "start animation slide fade scale spring jelly 滑入 淡入 缩放 弹性 Q弹 果冻 预览",
         page: SettingsPage::Motion,
+    },
+    SettingsSearchItem {
+        title: "磁贴液态玻璃与张力（排斥 / 融合）",
+        keywords: "tile liquid glass tension repel merge metaball 磁贴 液态 玻璃 张力 排斥 融合",
+        page: SettingsPage::TilesAndLayout,
+    },
+    SettingsSearchItem {
+        title: "资源管理器右键「导入至 Bicktop」",
+        keywords: "context menu explorer import 右键 导入 资源管理器 快捷方式 exe",
+        page: SettingsPage::ModeAndSummon,
     },
     SettingsSearchItem {
         title: "悬停光效（Hover Reveal）强度",

@@ -125,10 +125,14 @@ fn main() {
 fn run_context_menu_cli_from_args() -> Option<Result<(), String>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--register-context-menu") {
-        return Some(context_menu_registry::sync_context_menu(true));
+        return Some(context_menu_registry::sync_context_menu(
+            bicktop_core::ContextMenuScope::AllFiles,
+        ));
     }
     if args.iter().any(|arg| arg == "--unregister-context-menu") {
-        return Some(context_menu_registry::sync_context_menu(false));
+        return Some(context_menu_registry::sync_context_menu(
+            bicktop_core::ContextMenuScope::Off,
+        ));
     }
     if let Some(index) = args.iter().position(|arg| arg == "--add-tile") {
         let Some(raw_path) = args.get(index + 1) else {

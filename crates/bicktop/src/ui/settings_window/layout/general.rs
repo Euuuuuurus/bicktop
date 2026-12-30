@@ -14,15 +14,16 @@ pub(super) fn build_mode_and_summon(builder: &mut LayoutBuilder, settings: &Sett
         Some("写入当前用户启动项，登录 Windows 时自动启动 Bicktop"),
     );
     builder.switch_row(
-        SettingsControlId::ContextMenuSwitch,
-        "资源管理器右键菜单（添加至 Bicktop）",
-        Some("在文件与文件夹右键菜单中显示「添加至 Bicktop」"),
-    );
-    builder.switch_row(
         SettingsControlId::StartWinKeySwitch,
         "使用 Win 键呼出",
         Some("单按 Windows 键时呼出或收起开始菜单模式"),
     );
+    builder.end_group();
+
+    builder.section("资源管理器右键「导入至 Bicktop」");
+    for scope in ContextMenuScope::ALL {
+        builder.choice_row(SettingsControlId::ContextMenuScope(scope), scope.label());
+    }
     builder.end_group();
 
     builder.section("开始菜单快捷键");

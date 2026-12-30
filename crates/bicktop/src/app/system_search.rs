@@ -84,6 +84,27 @@ impl App {
 
     pub fn poll_search_index(&mut self) -> bool {
         if self.search_service.poll_updates() {
+            let apps: Vec<bicktop_core::InstalledAppEntry> = self
+                .search_service
+                .snapshot()
+                .into_iter()
+                .filter(|item| {
+                    matches!(
+                        item.kind,
+                        bicktop_core::SysSearchKind::DesktopApp
+                            | bicktop_core::SysSearchKind::UwpApp
+                    )
+                })
+                .map(|item| bicktop_core::InstalledAppEntry {
+                    title: item.title,
+                    target: item.target,
+                    modified_ms: item.modified_ms,
+                })
+                .collect();
+            if apps.len() != self.installed_apps.len() || apps != self.installed_apps {
+                self.installed_apps = apps;
+                self.refresh_list_model();
+            }
             if self.nav_panel == NavPanel::Search {
                 self.refresh_system_search();
             }

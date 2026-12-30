@@ -126,7 +126,7 @@ pub(super) fn finalize_hosted_settings_change(hwnd: HWND, app: &mut App) {
         app.status_is_error = true;
     }
     if let Err(error) =
-        crate::context_menu_registry::sync_context_menu(app.settings.context_menu_enabled)
+        crate::context_menu_registry::sync_context_menu(app.settings.context_menu_scope)
     {
         app.status_text = error;
         app.status_is_error = true;
@@ -342,17 +342,21 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                 } else {
                     app.settings.liquid_glass_radius_dip.max(0.0) * scale
                 };
-                let tile_lenses = if app.settings.tile_liquid_glass
+                let (tile_lenses, drag_glass) = if app.settings.tile_liquid_glass
                     && app.view_mode == bicktop_core::ViewMode::Tiles
                     && !app.nav_panel.is_open()
                 {
                     let grid = app.geometry().grid;
                     let layout = app.active_grouped_layout();
                     let radius_px = app.settings.tile_corner_radius_dip.max(0.0) * scale;
-                    layout
+                    let dragged_idx = app.active_tile_drag.as_ref().map(|d| d.source_index);
+                    let lenses = layout
                         .placements
                         .iter()
                         .filter_map(|p| {
+                            if dragged_idx == Some(p.tile_index) {
+                                return None;
+                            }
                             let x = grid.grid_left + p.rect.x * grid.scale;
                             let y = grid.grid_top + (p.rect.y - app.scroll_dip) * grid.scale;
                             let w = p.rect.width * grid.scale;
@@ -373,9 +377,36 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                             })
                         })
                         .take(128)
-                        .collect()
+                        .collect();
+                    let drag_glass = app.active_tile_drag.as_ref().map(|drag| {
+                        let origin = drag.floating_viewport_origin_dip();
+                        let tension_mode = if !app.settings.tile_glass_tension {
+                            0.0
+                        } else if drag.ctrl_merge {
+                            2.0
+                        } else {
+                            1.0
+                        };
+                        let merge_active =
+                            if drag.target.as_ref().is_some_and(|t| t.merge_into_folder) {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                        crate::presenter::DragGlassLens {
+                            x: grid.grid_left + origin.0 * grid.scale,
+                            y: grid.grid_top + origin.1 * grid.scale,
+                            w: drag.size_dip.0 * grid.scale,
+                            h: drag.size_dip.1 * grid.scale,
+                            radius_px,
+                            tension_mode,
+                            smooth_k_px: 26.0 * scale,
+                            merge_active,
+                        }
+                    });
+                    (lenses, drag_glass)
                 } else {
-                    Vec::new()
+                    (Vec::new(), None)
                 };
                 let tint_bytes = app.settings.glass_tint_color.channels();
                 crate::presenter::BackdropMaterial {
@@ -399,6 +430,7 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                     tile_glare_intensity: app.settings.tile_glass_glare_intensity.max(0.0),
                     tile_tint_opacity: app.settings.tile_glass_tint_opacity.clamp(0.0, 1.0),
                     tile_lenses,
+                    drag_glass,
                 }
             }
             _ => {
@@ -424,6 +456,7 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                     tile_glare_intensity: 0.0,
                     tile_tint_opacity: 0.0,
                     tile_lenses: Vec::new(),
+                    drag_glass: None,
                 }
             }
         })

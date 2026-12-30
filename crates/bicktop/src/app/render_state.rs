@@ -52,11 +52,11 @@ impl App {
             let mut list_reqs: Vec<IconRequestSpec> = self
                 .visible_list_tile_indices()
                 .into_iter()
-                .filter_map(|index| self.tile_board.tiles.get(index))
-                .map(|tile| {
+                .filter_map(|index| self.list_item_info(index))
+                .map(|(_, target, kind, _)| {
                     IconRequestSpec::new(
-                        &tile.target,
-                        tile.kind,
+                        &target,
+                        kind,
                         icon_pixel_bucket(SMALL_ICON_DIP, self.scale),
                     )
                 })

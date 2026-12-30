@@ -29,11 +29,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
     WM_COPYDATA, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
     WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
-    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR, w};
 
@@ -571,6 +572,7 @@ unsafe extern "system" fn window_proc(
         WM_IME_STARTCOMPOSITION => {
             if app.rename_state.is_none() && app.nav_panel != crate::app::NavPanel::Search {
                 app.open_start_search();
+                consume_windows_search_request(hwnd, app);
                 sync_animation_timers(hwnd, app);
                 invalidate(hwnd);
             }
@@ -593,6 +595,7 @@ unsafe extern "system" fn window_proc(
                     ime::read_ime_string(hwnd, ime::KIND_COMPSTR).unwrap_or_default();
                 if app.rename_state.is_none() && app.nav_panel != crate::app::NavPanel::Search {
                     app.open_start_search();
+                    consume_windows_search_request(hwnd, app);
                 }
             }
             if (flags & ime::FLAG_RESULTSTR) != 0 {
@@ -709,6 +712,10 @@ unsafe extern "system" fn window_proc(
                 return LRESULT(0);
             }
             if app.is_tile_dragging() {
+                if key == VK_CONTROL.0 && app.refresh_active_tile_drag_target() {
+                    sync_animation_timers(hwnd, app);
+                    invalidate(hwnd);
+                }
                 return LRESULT(0);
             }
             if !app.bottom_mode && handle_key(app, key) {
@@ -721,6 +728,16 @@ unsafe extern "system" fn window_proc(
                 return LRESULT(0);
             }
             // SAFETY: Embedded mode ignores keys, so default processing remains appropriate.
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_KEYUP => {
+            if wparam.0 as u16 == VK_CONTROL.0 && app.is_tile_dragging() {
+                if app.refresh_active_tile_drag_target() {
+                    sync_animation_timers(hwnd, app);
+                    invalidate(hwnd);
+                }
+                return LRESULT(0);
+            }
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_KILLFOCUS => {

@@ -250,12 +250,12 @@ impl Painter<'_> {
 
     fn card_frame(&self, y: f32) -> (f32, f32, f32, f32) {
         self.round_rect(
-            (28.0, y, 564.0, 122.0),
+            (28.0, y, 564.0, 106.0),
             8.0,
             rgba(34, 38, 46, 1.0),
             Some((rgba(255, 255, 255, 0.11), 1.0)),
         );
-        let stage = (42.0, y + 14.0, 166.0, 94.0);
+        let stage = (42.0, y + 12.0, 152.0, 82.0);
         self.round_rect(
             stage,
             6.0,
@@ -281,9 +281,10 @@ pub(super) fn draw_step3_cards(
         s: scale,
         accent,
     };
-    draw_marquee_card(&p, 104.0, elapsed_sec);
-    draw_resize_card(&p, 238.0, elapsed_sec);
-    draw_middle_click_card(&p, 372.0, elapsed_sec);
+    draw_marquee_card(&p, 98.0, elapsed_sec);
+    draw_resize_card(&p, 212.0, elapsed_sec);
+    draw_ctrl_merge_card(&p, 326.0, elapsed_sec);
+    draw_middle_click_card(&p, 440.0, elapsed_sec);
 }
 
 fn draw_marquee_card(p: &Painter<'_>, y: f32, elapsed: f32) {
@@ -291,11 +292,11 @@ fn draw_marquee_card(p: &Painter<'_>, y: f32, elapsed: f32) {
     let t = elapsed % 3.2;
 
     // 3x2 grid with blank space on the top-left so cursor starts cleanly on canvas.
-    let gx = stage.0 + 24.0;
-    let gy = stage.1 + 18.0;
-    let tw = 36.0;
-    let th = 26.0;
-    let gap = 8.0;
+    let gx = stage.0 + 20.0;
+    let gy = stage.1 + 14.0;
+    let tw = 33.0;
+    let th = 23.0;
+    let gap = 7.0;
 
     let start = (stage.0 + 11.0, stage.1 + 9.0);
     let end = (gx + tw * 1.65 + gap, gy + th * 1.72 + gap);
@@ -368,15 +369,15 @@ fn draw_marquee_card(p: &Painter<'_>, y: f32, elapsed: f32) {
 
     p.text_wrapped(
         "空白区域左键拖动框选",
-        (224.0, y + 18.0, 352.0, 26.0),
-        15.5,
+        (210.0, y + 16.0, 366.0, 24.0),
+        14.5,
         WEIGHT_SEMI_BOLD,
         rgba(255, 255, 255, 0.96),
     );
     p.text_wrapped(
-        "在画布空白处按住左键拖动，即可拉出选框批量选中多个磁贴，方便一起移动、改色或取消固定。按住 Ctrl 框选可累加选择。",
-        (224.0, y + 48.0, 352.0, 62.0),
-        12.5,
+        "在画布空白处按住左键拖动即可拉出选框批量选中多个磁贴，方便一起移动、改色或取消固定。按住 Ctrl 框选可累加选择。",
+        (210.0, y + 44.0, 366.0, 52.0),
+        12.0,
         WEIGHT_NORMAL,
         rgba(255, 255, 255, 0.76),
     );
@@ -386,10 +387,10 @@ fn draw_resize_card(p: &Painter<'_>, y: f32, elapsed: f32) {
     let stage = p.card_frame(y);
     let t = elapsed % 3.6;
 
-    let gx = stage.0 + 24.0;
-    let gy = stage.1 + 19.0;
-    let cw = 36.0;
-    let ch = 28.0;
+    let gx = stage.0 + 18.0;
+    let gy = stage.1 + 14.0;
+    let cw = 33.0;
+    let ch = 25.0;
     let gap = 5.0;
 
     // Background 3x2 grid guides
@@ -535,15 +536,139 @@ fn draw_resize_card(p: &Painter<'_>, y: f32, elapsed: f32) {
 
     p.text_wrapped(
         "Alt + 左键拖动调整大小",
-        (224.0, y + 18.0, 352.0, 26.0),
-        15.5,
+        (210.0, y + 16.0, 366.0, 24.0),
+        14.5,
         WEIGHT_SEMI_BOLD,
         rgba(255, 255, 255, 0.96),
     );
     p.text_wrapped(
-        "按住 Alt 键拖动任意磁贴（或直接拖动磁贴右下角），实时预览虚影并自由调整列 × 行大小，支持 1×1 到 12×6 任意尺寸。",
-        (224.0, y + 48.0, 352.0, 62.0),
-        12.5,
+        "按住 Alt 键拖动任意磁贴（或直接拖右下角），实时预览虚影并自由调整列 × 行大小，支持 1×1 到 12×6 任意尺寸。",
+        (210.0, y + 44.0, 366.0, 52.0),
+        12.0,
+        WEIGHT_NORMAL,
+        rgba(255, 255, 255, 0.76),
+    );
+}
+
+fn draw_ctrl_merge_card(p: &Painter<'_>, y: f32, elapsed: f32) {
+    let stage = p.card_frame(y);
+    let t = elapsed % 3.6;
+
+    let target_r = (stage.0 + 82.0, stage.1 + 21.0, 42.0, 38.0);
+    let source_start = (stage.0 + 18.0, stage.1 + 21.0);
+
+    let (src_pos, ctrl_on, merge_k, merged, pressed) = if t < 0.55 {
+        (source_start, t > 0.25, 0.0, false, false)
+    } else if t < 1.85 {
+        let k = smoothstep((t - 0.55) / 1.30);
+        let sx = lerp(source_start.0, target_r.0, k);
+        let sy = source_start.1;
+        let near = smoothstep((k - 0.45) / 0.55);
+        ((sx, sy), true, near, false, true)
+    } else if t < 3.00 {
+        ((target_r.0, target_r.1), false, 0.0, true, false)
+    } else {
+        (source_start, false, 0.0, false, false)
+    };
+
+    if merged {
+        // Folder tile showing two mini icons inside
+        p.round_rect(
+            target_r,
+            5.0,
+            accent_rgba(p.accent, 0.24),
+            Some((accent_rgba(p.accent, 0.94), 1.4)),
+        );
+        p.round_rect(
+            (target_r.0 + 6.0, target_r.1 + 7.0, 13.0, 13.0),
+            2.0,
+            rgba(235, 240, 248, 0.90),
+            None,
+        );
+        p.round_rect(
+            (target_r.0 + 23.0, target_r.1 + 7.0, 13.0, 13.0),
+            2.0,
+            accent_rgba(p.accent, 0.92),
+            None,
+        );
+        let pill = (target_r.0 + 3.0, target_r.1 + 23.0, 36.0, 12.0);
+        p.round_rect(pill, 6.0, rgba(10, 16, 24, 0.85), None);
+        p.text_center(
+            "文件夹",
+            pill,
+            8.2,
+            WEIGHT_SEMI_BOLD,
+            rgba(255, 255, 255, 0.95),
+        );
+    } else {
+        // Target tile enlarges slightly as the dragged tile enters merge zone
+        let grow = merge_k * 3.5;
+        let tr = (
+            target_r.0 - grow,
+            target_r.1 - grow,
+            target_r.2 + grow * 2.0,
+            target_r.3 + grow * 2.0,
+        );
+        let stroke = if merge_k > 0.15 {
+            Some((accent_rgba(p.accent, 0.95), 1.5))
+        } else {
+            Some((rgba(255, 255, 255, 0.16), 1.0))
+        };
+        p.round_rect(
+            tr,
+            4.0,
+            if merge_k > 0.15 {
+                accent_rgba(p.accent, 0.24)
+            } else {
+                rgba(64, 72, 86, 0.94)
+            },
+            stroke,
+        );
+        p.text_center("B", tr, 13.0, WEIGHT_SEMI_BOLD, rgba(255, 255, 255, 0.92));
+
+        // Source tile
+        let sr = (src_pos.0, src_pos.1, 40.0, 36.0);
+        p.round_rect(
+            sr,
+            4.0,
+            rgba(76, 86, 104, 0.96),
+            Some((rgba(255, 255, 255, 0.28), 1.0)),
+        );
+        p.text_center("A", sr, 12.5, WEIGHT_SEMI_BOLD, rgba(255, 255, 255, 0.96));
+
+        if merge_k > 0.35 {
+            let pill = (tr.0 + (tr.2 - 34.0) * 0.5, tr.1 + tr.3 + 2.0, 34.0, 14.0);
+            p.round_rect(
+                pill,
+                7.0,
+                rgba(10, 16, 24, 0.88),
+                Some((accent_rgba(p.accent, 0.88), 1.0)),
+            );
+            p.text_center(
+                "合并",
+                pill,
+                8.8,
+                WEIGHT_SEMI_BOLD,
+                rgba(255, 255, 255, 0.96),
+            );
+        }
+
+        p.cursor(src_pos.0 + 22.0, src_pos.1 + 19.0, pressed);
+    }
+
+    p.key_pill("Ctrl", (stage.0 + 6.0, stage.1 + 5.0, 28.0, 14.0), ctrl_on);
+
+    p.text_wrapped(
+        "Ctrl + 左键拖动合并文件夹",
+        (210.0, y + 16.0, 366.0, 24.0),
+        14.5,
+        WEIGHT_SEMI_BOLD,
+        rgba(255, 255, 255, 0.96),
+    );
+    p.text_wrapped(
+        "开启避让时普通拖动不会误建文件夹；拖动时按住 Ctrl 即可临时取消避让并合并为磁贴文件夹（液态玻璃下呈现融合张力）。",
+        (210.0, y + 44.0, 366.0, 52.0),
+        12.0,
         WEIGHT_NORMAL,
         rgba(255, 255, 255, 0.76),
     );
@@ -553,10 +678,10 @@ fn draw_middle_click_card(p: &Painter<'_>, y: f32, elapsed: f32) {
     let stage = p.card_frame(y);
     let t = elapsed % 4.8;
 
-    let gx = stage.0 + 23.0;
-    let gy = stage.1 + 12.0;
-    let tw = 36.0;
-    let th = 24.0;
+    let gx = stage.0 + 18.0;
+    let gy = stage.1 + 10.0;
+    let tw = 34.0;
+    let th = 22.0;
     let gap = 6.0;
 
     let tile_rect = |idx: usize| -> (f32, f32, f32, f32) {
@@ -671,16 +796,16 @@ fn draw_middle_click_card(p: &Painter<'_>, y: f32, elapsed: f32) {
     p.cursor(cursor_pos.0, cursor_pos.1, pressed);
 
     p.text_wrapped(
-        "鼠标中键选中（不打开磁贴）",
-        (224.0, y + 18.0, 352.0, 26.0),
-        15.5,
+        "中键多选 & 右键快速导入",
+        (210.0, y + 16.0, 366.0, 24.0),
+        14.5,
         WEIGHT_SEMI_BOLD,
         rgba(255, 255, 255, 0.96),
     );
     p.text_wrapped(
-        "中键单击选中单个磁贴而不打开；Ctrl + 中键自由多选/取消；Shift + 中键按「从左到右、从上到下」连续多选。",
-        (224.0, y + 48.0, 352.0, 62.0),
-        12.5,
+        "中键仅选中不打开（Ctrl 自由多选，Shift 连续多选）；画布右键可选「导入...」弹出角落小窗或开启「固定模式」。",
+        (210.0, y + 44.0, 366.0, 52.0),
+        12.0,
         WEIGHT_NORMAL,
         rgba(255, 255, 255, 0.76),
     );

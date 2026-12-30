@@ -9,7 +9,8 @@ use serde_json::Value;
 use crate::background::{BackgroundEffect, BackgroundFit, BackgroundSource};
 use crate::list_view::ListSortMode;
 use crate::run_mode::{
-    AnimationRefreshMode, RunMode, StartAnchor, StartAnimation, StartHotkey, clamp_start_size,
+    AnimationRefreshMode, ContextMenuScope, RunMode, StartAnchor, StartAnimation, StartHotkey,
+    clamp_start_size,
 };
 use crate::tile_board::TileSize;
 
@@ -74,6 +75,7 @@ pub const GLASS_BEVEL_DIP_LIMITS: (f32, f32) = (4.0, 120.0);
 pub const DEFAULT_GLASS_GLARE_INTENSITY: f32 = 1.0;
 pub const GLASS_GLARE_INTENSITY_LIMITS: (f32, f32) = (0.0, 3.0);
 pub const DEFAULT_TILE_LIQUID_GLASS: bool = false;
+pub const DEFAULT_TILE_GLASS_TENSION: bool = true;
 pub const DEFAULT_TILE_DRAG_AVOIDANCE: bool = true;
 pub const DEFAULT_TILE_GLASS_REFRACTION: f32 = 1.25;
 pub const TILE_GLASS_REFRACTION_LIMITS: (f32, f32) = (0.0, 4.0);
@@ -363,6 +365,8 @@ pub struct Settings {
     pub glass_glare_intensity: f32,
     #[serde(default)]
     pub tile_liquid_glass: bool,
+    #[serde(default = "default_tile_glass_tension")]
+    pub tile_glass_tension: bool,
     #[serde(default = "default_tile_drag_avoidance")]
     pub tile_drag_avoidance: bool,
     #[serde(default = "default_tile_glass_refraction")]
@@ -384,6 +388,8 @@ pub struct Settings {
     pub launch_on_startup: bool,
     #[serde(default)]
     pub context_menu_enabled: bool,
+    #[serde(default)]
+    pub context_menu_scope: ContextMenuScope,
     #[serde(default)]
     pub hide_tray_icon: bool,
     #[serde(default = "default_icon_scale")]
@@ -460,6 +466,7 @@ impl Default for Settings {
             glass_bevel_dip: DEFAULT_GLASS_BEVEL_DIP,
             glass_glare_intensity: DEFAULT_GLASS_GLARE_INTENSITY,
             tile_liquid_glass: DEFAULT_TILE_LIQUID_GLASS,
+            tile_glass_tension: DEFAULT_TILE_GLASS_TENSION,
             tile_drag_avoidance: DEFAULT_TILE_DRAG_AVOIDANCE,
             tile_glass_refraction: DEFAULT_TILE_GLASS_REFRACTION,
             tile_glass_dispersion: DEFAULT_TILE_GLASS_DISPERSION,
@@ -472,7 +479,8 @@ impl Default for Settings {
             list_sort_descending: DEFAULT_LIST_SORT_DESCENDING,
             run_mode: RunMode::default(),
             launch_on_startup: false,
-            context_menu_enabled: DEFAULT_CONTEXT_MENU_ENABLED,
+            context_menu_enabled: ContextMenuScope::default().is_enabled(),
+            context_menu_scope: ContextMenuScope::default(),
             hide_tray_icon: DEFAULT_HIDE_TRAY_ICON,
             icon_scale: DEFAULT_ICON_SCALE,
             onboarding_completed: false,
@@ -670,6 +678,10 @@ fn default_glass_glare_intensity() -> f32 {
 
 fn default_tile_drag_avoidance() -> bool {
     DEFAULT_TILE_DRAG_AVOIDANCE
+}
+
+fn default_tile_glass_tension() -> bool {
+    DEFAULT_TILE_GLASS_TENSION
 }
 
 fn default_tile_glass_refraction() -> f32 {
@@ -999,6 +1011,11 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> LoadOutcome {
         bool
     );
     field!(
+        "tile_glass_tension",
+        outcome.settings.tile_glass_tension,
+        bool
+    );
+    field!(
         "tile_drag_avoidance",
         outcome.settings.tile_drag_avoidance,
         bool
@@ -1059,6 +1076,20 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> LoadOutcome {
         outcome.settings.context_menu_enabled,
         bool
     );
+    if value.get("context_menu_scope").is_some() {
+        field!(
+            "context_menu_scope",
+            outcome.settings.context_menu_scope,
+            ContextMenuScope
+        );
+        outcome.settings.context_menu_enabled = outcome.settings.context_menu_scope.is_enabled();
+    } else if value.get("context_menu_enabled").is_some() {
+        outcome.settings.context_menu_scope = if outcome.settings.context_menu_enabled {
+            ContextMenuScope::AllFiles
+        } else {
+            ContextMenuScope::Off
+        };
+    }
     field!("hide_tray_icon", outcome.settings.hide_tray_icon, bool);
     field!("icon_scale", outcome.settings.icon_scale, f32);
     if value.get("onboarding_completed").is_some() {

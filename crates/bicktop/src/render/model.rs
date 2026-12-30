@@ -287,8 +287,10 @@ fn compute_window_motion(
         if run_mode == bicktop_core::RunMode::Start && crate::start_mode::is_exit_pending() {
             return BackdropMotion {
                 offset_y: 0.0,
-                scale: 1.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
                 opacity: 0.0,
+                optical_boost: 0.0,
             };
         }
         return BackdropMotion::IDENTITY;
@@ -308,30 +310,57 @@ fn compute_window_motion(
     match start_animation {
         bicktop_core::StartAnimation::Slide => BackdropMotion {
             offset_y: (1.0 - eased) * (height as f32 * 0.14).clamp(48.0, 140.0),
-            scale: 1.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
             opacity,
+            optical_boost: 0.0,
         },
         bicktop_core::StartAnimation::Fade => BackdropMotion {
             offset_y: 0.0,
-            scale: 1.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
             opacity,
+            optical_boost: 0.0,
         },
-        bicktop_core::StartAnimation::Scale => BackdropMotion {
-            offset_y: 0.0,
-            scale: 0.88 + 0.12 * eased,
-            opacity,
-        },
-        bicktop_core::StartAnimation::Spring => {
-            let spring = if animation_kind == AnimationKind::StartOpen {
-                // Damped spring overshoot (~1.05 peak) for crisp open feel.
-                1.0 - (-6.5 * t).exp() * (9.0 * t).cos()
-            } else {
-                eased
-            };
+        bicktop_core::StartAnimation::Scale => {
+            let s = 0.88 + 0.12 * eased;
             BackdropMotion {
-                offset_y: (1.0 - spring) * 32.0,
-                scale: 0.90 + 0.10 * spring,
+                offset_y: 0.0,
+                scale_x: s,
+                scale_y: s,
                 opacity,
+                optical_boost: 0.0,
+            }
+        }
+        bicktop_core::StartAnimation::Spring => {
+            if animation_kind == AnimationKind::StartOpen {
+                // Volume-preserving iOS Liquid Glass jelly squash & stretch.
+                let inv = 1.0 - t;
+                let env = 1.0 - inv * inv * inv;
+                let wobble = (-5.0 * t).exp() * (14.0 * t).sin();
+                BackdropMotion {
+                    offset_y: (1.0 - env) * 44.0 - wobble * 10.0,
+                    scale_x: (0.80 + 0.20 * env) * (1.0 - 0.13 * wobble),
+                    scale_y: (0.74 + 0.26 * env) * (1.0 + 0.15 * wobble),
+                    opacity,
+                    optical_boost: wobble.abs() * 1.6 + (1.0 - env) * 0.5,
+                }
+            } else {
+                // Quick anticipation squash then snap inward on exit.
+                let anticipate = if t < 0.25 {
+                    (t / 0.25 * std::f32::consts::FRAC_PI_2).sin()
+                } else {
+                    (1.0 - (t - 0.25) / 0.75).max(0.0)
+                };
+                let shrink = ((t - 0.18) / 0.82).clamp(0.0, 1.0);
+                let shrink_e = shrink * shrink;
+                BackdropMotion {
+                    offset_y: shrink_e * 28.0,
+                    scale_x: 1.0 + 0.045 * anticipate - 0.14 * shrink_e,
+                    scale_y: 1.0 - 0.055 * anticipate - 0.22 * shrink_e,
+                    opacity,
+                    optical_boost: (1.0 - (t - 0.25).abs() * 2.0).clamp(0.0, 1.0),
+                }
             }
         }
         bicktop_core::StartAnimation::None => BackdropMotion::IDENTITY,
@@ -512,6 +541,7 @@ impl<'a> RenderModel<'a> {
             hovered_power_row: app.hovered_power_row,
             pressed_power_row: app.pressed_power_row,
             list_model: Cow::Borrowed(&app.list_model),
+            installed_apps: &app.installed_apps,
             list_scroll_dip: app.list_scroll_dip,
             hovered_list_tile: app.hovered_list_tile,
             pressed_list_tile: app.pressed_list_tile,

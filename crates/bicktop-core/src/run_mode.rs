@@ -85,7 +85,7 @@ impl StartAnimation {
             Self::Slide => "滑入",
             Self::Fade => "淡入",
             Self::Scale => "缩放",
-            Self::Spring => "弹性",
+            Self::Spring => "Q弹果冻",
             Self::None => "无",
         }
     }
@@ -112,6 +112,33 @@ impl AnimationRefreshMode {
             Self::Hz120 => "上限 120 FPS",
             Self::Hz60 => "省电 60 FPS",
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ContextMenuScope {
+    Off,
+    #[default]
+    AppsAndShortcuts,
+    AllFiles,
+}
+
+impl ContextMenuScope {
+    pub const ALL: [Self; 3] = [Self::Off, Self::AppsAndShortcuts, Self::AllFiles];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "关闭",
+            Self::AppsAndShortcuts => "仅快捷方式与程序 (.lnk / .exe / .url)",
+            Self::AllFiles => "所有文件与文件夹",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
     }
 }
 

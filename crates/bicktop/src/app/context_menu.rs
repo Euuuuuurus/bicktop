@@ -371,14 +371,15 @@ impl App {
                 self.selection.click(index, false, false);
             }
             let primary = self.selected_primary().unwrap_or(index);
-            let kind = self
-                .tile_board
-                .tiles
-                .get(primary)
-                .map_or(TileSourceKind::File, |tile| tile.kind);
+            let (_, _, kind, pinned) = self.list_item_info(primary).unwrap_or((
+                String::new(),
+                String::new(),
+                TileSourceKind::File,
+                true,
+            ));
             (
                 ContextMenuTarget::ListTile { primary },
-                build_list_context_menu(kind),
+                build_list_context_menu(kind, pinned),
             )
         } else if let Some((tile_index, row)) = self.folder_list_row_at(x, y)
             && self.select_folder_row(tile_index, row)
@@ -564,13 +565,21 @@ impl App {
                 }
             }
             MenuCommand::CopyPath => {
-                if let Some(target_path) = primary
-                    .and_then(|index| self.tile_board.tiles.get(index))
-                    .map(|tile| tile.target.clone())
-                {
+                if let Some((_, target_path, _, _)) = primary.and_then(|i| self.list_item_info(i)) {
                     super::navigation::copy_text_to_clipboard(self.hwnd, &target_path);
                     self.status_text = format!("已复制路径：{target_path}");
                     self.status_is_error = false;
+                }
+            }
+            MenuCommand::PinListAppToTiles => {
+                if let Some(index) = primary {
+                    let _ = self.pin_installed_app_to_tiles(index);
+                }
+            }
+            MenuCommand::OpenImportDialog => {
+                if let Err(err) = crate::ui::import_dialog::open(self.hwnd) {
+                    self.status_text = format!("无法打开导入窗口：{err}");
+                    self.status_is_error = true;
                 }
             }
             MenuCommand::Resize(size) => {
@@ -622,9 +631,9 @@ impl App {
             MenuCommand::ToggleImportMode => {
                 self.import_mode = !self.import_mode;
                 self.status_text = if self.import_mode {
-                    "已进入导入模式：拖入文件不会自动收起，按 Win 键退出".to_owned()
+                    "已进入固定模式：拖入文件不会自动收起，按 Win 键退出".to_owned()
                 } else {
-                    "已退出导入模式".to_owned()
+                    "已退出固定模式".to_owned()
                 };
                 self.status_is_error = false;
             }

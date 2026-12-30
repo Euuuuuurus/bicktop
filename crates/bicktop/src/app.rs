@@ -78,7 +78,7 @@ mod render_state;
 mod scroll;
 mod start_pins;
 mod system_search;
-mod tile_customize;
+pub(crate) mod tile_customize;
 mod tile_folder;
 mod wallpaper;
 
@@ -294,6 +294,7 @@ pub struct ActiveTileDrag {
     pub reorder_elapsed_ms: u32,
     pub reorder_duration_ms: u32,
     pub autoscroll_speed_dip_per_second: f32,
+    pub ctrl_merge: bool,
 }
 
 impl ActiveTileDrag {
@@ -595,6 +596,7 @@ pub struct App {
     pub hovered_power_row: Option<usize>,
     pub pressed_power_row: Option<usize>,
     pub list_model: ListViewModel,
+    pub installed_apps: Vec<bicktop_core::InstalledAppEntry>,
     pub list_sort_open: bool,
     pub hovered_list_control: Option<ListToolbarControl>,
     pub pressed_list_control: Option<ListToolbarControl>,

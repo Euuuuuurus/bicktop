@@ -1,5 +1,12 @@
 use super::*;
 
+#[inline]
+fn is_ctrl_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
+    // SAFETY: GetKeyState reads the calling thread's synchronous key state.
+    unsafe { (GetKeyState(i32::from(VK_CONTROL.0)) as u16 & 0x8000) != 0 }
+}
+
 impl App {
     pub(super) fn tile_drag_autoscroll_speed(&self) -> f32 {
         if self.active_tile_drag.is_none() {
@@ -57,11 +64,19 @@ impl App {
             origin.1,
             self.scroll_dip,
             grid.tile_gap_dip,
-            self.settings.tile_drag_avoidance,
+            drag.ctrl_merge,
         )
     }
 
-    pub(super) fn refresh_active_tile_drag_target(&mut self) -> bool {
+    pub(crate) fn refresh_active_tile_drag_target(&mut self) -> bool {
+        let ctrl = is_ctrl_down();
+        let Some(ctrl_changed) = self.active_tile_drag.as_mut().map(|drag| {
+            let changed = drag.ctrl_merge != ctrl;
+            drag.ctrl_merge = ctrl;
+            changed
+        }) else {
+            return false;
+        };
         let target = self.active_tile_drag_target();
         let reorder_duration =
             self.scaled_animation_duration(bicktop_core::tile_ui::DRAG_REORDER_MS);
@@ -69,7 +84,7 @@ impl App {
             return false;
         };
         if drag.target == target {
-            return false;
+            return ctrl_changed;
         }
         drag.previous_target = drag.target.clone();
         drag.target = target;
@@ -112,6 +127,7 @@ impl App {
         );
         let x_dip = pointer_viewport.0;
         let y_dip = pointer_viewport.1;
+        let ctrl_merge = is_ctrl_down();
         let target = bicktop_core::resolve_free_drag_target_with_options(
             &self.tile_board,
             &layout,
@@ -122,7 +138,7 @@ impl App {
             source_viewport_origin.1,
             self.scroll_dip,
             grid.tile_gap_dip,
-            self.settings.tile_drag_avoidance,
+            ctrl_merge,
         );
         let reorder_duration =
             self.scaled_animation_duration(bicktop_core::tile_ui::DRAG_REORDER_MS);
@@ -139,6 +155,7 @@ impl App {
             reorder_elapsed_ms: reorder_duration,
             reorder_duration_ms: reorder_duration,
             autoscroll_speed_dip_per_second: 0.0,
+            ctrl_merge,
         });
         self.hovered = None;
         self.hovered_group_header = None;
@@ -336,7 +353,7 @@ impl App {
                 target,
                 grid.columns,
                 grid.tile_gap_dip,
-                self.settings.tile_drag_avoidance,
+                self.settings.tile_drag_avoidance && !drag.ctrl_merge,
             )
         });
         if moved {

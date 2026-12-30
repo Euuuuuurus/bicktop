@@ -94,9 +94,74 @@ impl App {
         }
     }
 
+    #[must_use]
+    pub fn list_item_info(
+        &self,
+        entry_index: usize,
+    ) -> Option<(String, String, TileSourceKind, bool)> {
+        if let Some(tile) = self.tile_board.tiles.get(entry_index) {
+            return Some((tile.display_title(), tile.target.clone(), tile.kind, true));
+        }
+        let app_idx = entry_index.checked_sub(self.tile_board.tiles.len())?;
+        let app = self.installed_apps.get(app_idx)?;
+        Some((
+            app.title.clone(),
+            app.target.clone(),
+            TileSourceKind::Application,
+            false,
+        ))
+    }
+
+    pub fn pin_installed_app_to_tiles(&mut self, entry_index: usize) -> bool {
+        let Some(app_idx) = entry_index.checked_sub(self.tile_board.tiles.len()) else {
+            return false;
+        };
+        let Some(app) = self.installed_apps.get(app_idx).cloned() else {
+            return false;
+        };
+        let group_id = self
+            .tile_board
+            .groups
+            .first()
+            .map(|g| g.id.clone())
+            .unwrap_or_else(|| bicktop_core::DESKTOP_GROUP_ID.to_owned());
+        self.push_undo_snapshot();
+        let next_num = self.tile_board.tiles.len() + 1;
+        let id = format!("app-{}-{next_num}", unix_time_ms());
+        let tile = Tile {
+            id,
+            kind: TileSourceKind::Application,
+            target: app.target.clone(),
+            title_override: Some(app.title.clone()),
+            size: self.settings.default_tile_size,
+            group: group_id,
+            color_override: None,
+            custom_color: None,
+            custom_icon_path: None,
+            icon_scale_pct: None,
+            icon_offset_x_pct: 0,
+            icon_offset_y_pct: 0,
+            live_enabled: false,
+            last_opened_unix_ms: None,
+            start_pin_id: None,
+            start_pin_missing: false,
+            grid_col: None,
+            grid_row: None,
+            folder_children: Vec::new(),
+        };
+        self.tile_board.tiles.push(tile);
+        self.tiles_pending = true;
+        self.status_text = format!("已固定到磁贴：{}", app.title);
+        self.status_is_error = false;
+        self.refresh_list_model();
+        self.reset_canvas_motion_state(false, false);
+        true
+    }
+
     pub(crate) fn refresh_list_model(&mut self) {
-        self.list_model = build_list_view(
+        self.list_model = bicktop_core::build_list_view_with_installed_apps(
             &self.tile_board,
+            &self.installed_apps,
             self.settings.list_sort_mode,
             self.settings.list_sort_descending,
             unix_time_ms(),

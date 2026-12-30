@@ -347,6 +347,7 @@ fn synthetic_render_model_with_options<'a>(
         system_material: false,
         geometry,
         tile_board: Cow::Owned(tile_board),
+        installed_apps: &[],
         size_transition: size_transition.map(Cow::Owned),
         tile_preview,
 

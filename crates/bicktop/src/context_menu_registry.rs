@@ -8,6 +8,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
+use bicktop_core::ContextMenuScope;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW,
@@ -18,36 +19,42 @@ use windows::core::{PCWSTR, w};
 const DEFAULT_CLASSES_PREFIX: &str = r"Software\Classes";
 const PREFIX_ENV: &str = "BICKTOP_CONTEXT_MENU_KEY_PREFIX";
 const MENU_VERB_KEY: &str = "BicktopAdd";
-const MENU_LABEL: &str = "添加至 Bicktop";
-const TARGET_ROOTS: [&str; 2] = ["*", "Directory"];
+const MENU_LABEL: &str = "导入至 Bicktop";
+const ALL_ROOTS: [&str; 5] = ["*", "Directory", "lnkfile", "exefile", "InternetShortcut"];
+const APP_SHORTCUT_ROOTS: [&str; 3] = ["lnkfile", "exefile", "InternetShortcut"];
 
-static LAST_STATE: OnceLock<Mutex<Option<(String, String, bool)>>> = OnceLock::new();
+static LAST_STATE: OnceLock<Mutex<Option<(String, String, ContextMenuScope)>>> = OnceLock::new();
 
-pub fn sync_context_menu(enabled: bool) -> Result<(), String> {
+pub fn sync_context_menu(scope: ContextMenuScope) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|error| format!("无法获取当前程序路径：{error}"))?;
-    sync_context_menu_for_exe(enabled, &exe)
+    sync_context_menu_for_exe(scope, &exe)
 }
 
-pub fn sync_context_menu_for_exe(enabled: bool, exe: &Path) -> Result<(), String> {
+pub fn sync_context_menu_for_exe(scope: ContextMenuScope, exe: &Path) -> Result<(), String> {
     let prefix = std::env::var(PREFIX_ENV).unwrap_or_else(|_| DEFAULT_CLASSES_PREFIX.to_owned());
     let exe_str = exe.to_string_lossy().into_owned();
     let state = LAST_STATE.get_or_init(|| Mutex::new(None));
     if state.lock().map_err(|error| error.to_string())?.as_ref()
-        == Some(&(prefix.clone(), exe_str.clone(), enabled))
+        == Some(&(prefix.clone(), exe_str.clone(), scope))
     {
         return Ok(());
     }
 
-    for root in TARGET_ROOTS {
+    for root in ALL_ROOTS {
         let shell_path = format!(r"{prefix}\{root}\shell");
-        if enabled {
+        let enable = match scope {
+            ContextMenuScope::Off => false,
+            ContextMenuScope::AppsAndShortcuts => APP_SHORTCUT_ROOTS.contains(&root),
+            ContextMenuScope::AllFiles => true,
+        };
+        if enable {
             register_verb(&shell_path, exe)?;
         } else {
             unregister_verb(&shell_path)?;
         }
     }
 
-    *state.lock().map_err(|error| error.to_string())? = Some((prefix, exe_str, enabled));
+    *state.lock().map_err(|error| error.to_string())? = Some((prefix, exe_str, scope));
     Ok(())
 }
 
@@ -191,8 +198,9 @@ mod tests {
         unsafe { std::env::set_var(PREFIX_ENV, &prefix) };
         let fake_exe = Path::new(r"C:\Apps\Bicktop\bicktop.exe");
 
-        sync_context_menu_for_exe(true, fake_exe).expect("register context menu");
-        for root in TARGET_ROOTS {
+        sync_context_menu_for_exe(ContextMenuScope::AppsAndShortcuts, fake_exe)
+            .expect("register shortcuts context menu");
+        for root in APP_SHORTCUT_ROOTS {
             let verb = format!(r"{prefix}\{root}\shell\{MENU_VERB_KEY}");
             let cmd = format!(r"{verb}\command");
             assert_eq!(
@@ -204,9 +212,27 @@ mod tests {
                 Some("\"C:\\Apps\\Bicktop\\bicktop.exe\" --add-tile \"%1\"")
             );
         }
+        assert!(
+            query_string(
+                &format!(r"{prefix}\*\shell\{MENU_VERB_KEY}"),
+                PCWSTR::null()
+            )
+            .is_none()
+        );
 
-        sync_context_menu_for_exe(false, fake_exe).expect("unregister context menu");
-        for root in TARGET_ROOTS {
+        sync_context_menu_for_exe(ContextMenuScope::AllFiles, fake_exe)
+            .expect("register all files context menu");
+        for root in ALL_ROOTS {
+            let verb = format!(r"{prefix}\{root}\shell\{MENU_VERB_KEY}");
+            assert_eq!(
+                query_string(&verb, w!("MUIVerb")).as_deref(),
+                Some(MENU_LABEL)
+            );
+        }
+
+        sync_context_menu_for_exe(ContextMenuScope::Off, fake_exe)
+            .expect("unregister context menu");
+        for root in ALL_ROOTS {
             let verb = format!(r"{prefix}\{root}\shell\{MENU_VERB_KEY}");
             assert!(query_string(&verb, PCWSTR::null()).is_none());
         }

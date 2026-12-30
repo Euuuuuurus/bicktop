@@ -89,7 +89,15 @@ pub(super) fn build_tile_context_menu(tile: &Tile, unpin_enabled: bool) -> Vec<M
     entries
 }
 
-pub(super) fn build_list_context_menu(kind: TileSourceKind) -> Vec<MenuEntry> {
+pub(super) fn build_list_context_menu(kind: TileSourceKind, pinned: bool) -> Vec<MenuEntry> {
+    if !pinned {
+        return vec![
+            MenuEntry::action(MenuCommand::Open, "打开", true, false),
+            MenuEntry::action(MenuCommand::PinListAppToTiles, "固定到磁贴", true, false),
+            MenuEntry::Separator,
+            MenuEntry::action(MenuCommand::CopyPath, "复制目标路径", true, false),
+        ];
+    }
     vec![
         MenuEntry::action(MenuCommand::Open, "打开", true, false),
         MenuEntry::action(
@@ -202,9 +210,10 @@ pub(super) fn build_canvas_context_menu(view_mode: ViewMode, import_mode: bool) 
             true,
             false,
         ),
+        MenuEntry::action(MenuCommand::OpenImportDialog, "导入...", true, false),
         MenuEntry::action(
             MenuCommand::ToggleImportMode,
-            "导入模式（防自动收起）",
+            "固定模式（防自动收起）",
             true,
             import_mode,
         ),

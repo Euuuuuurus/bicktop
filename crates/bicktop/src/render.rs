@@ -181,15 +181,19 @@ pub struct Frame {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BackdropMotion {
     pub(crate) offset_y: f32,
-    pub(crate) scale: f32,
+    pub(crate) scale_x: f32,
+    pub(crate) scale_y: f32,
     pub(crate) opacity: f32,
+    pub(crate) optical_boost: f32,
 }
 
 impl BackdropMotion {
     pub(crate) const IDENTITY: Self = Self {
         offset_y: 0.0,
-        scale: 1.0,
+        scale_x: 1.0,
+        scale_y: 1.0,
         opacity: 1.0,
+        optical_boost: 0.0,
     };
 }
 
@@ -342,6 +346,7 @@ pub(crate) struct RenderModel<'a> {
     hovered_power_row: Option<usize>,
     pressed_power_row: Option<usize>,
     list_model: Cow<'a, ListViewModel>,
+    installed_apps: &'a [bicktop_core::InstalledAppEntry],
     list_scroll_dip: f32,
     hovered_list_tile: Option<usize>,
     pressed_list_tile: Option<usize>,
@@ -397,10 +402,10 @@ impl<'a> Painter<'a> {
         let height = model.height as f32;
         let opacity = motion.opacity.clamp(0.0, 1.0);
         let mut transform = Matrix3x2::identity();
-        if (motion.scale - 1.0).abs() > 0.0005 {
+        if (motion.scale_x - 1.0).abs() > 0.0005 || (motion.scale_y - 1.0).abs() > 0.0005 {
             let center = Vector2::new(width * 0.5, height * 0.5);
             transform = Matrix3x2::translation(-center.x, -center.y)
-                * Matrix3x2::scale(motion.scale, motion.scale)
+                * Matrix3x2::scale(motion.scale_x, motion.scale_y)
                 * Matrix3x2::translation(center.x, center.y);
         }
         if motion.offset_y.abs() > 0.05 {
@@ -637,6 +642,9 @@ fn board_for_drag_target(
     let Some(target) = target else {
         return resolved;
     };
+    if target.merge_into_folder {
+        return resolved;
+    }
     let source = resolved
         .tiles
         .get(source_index)

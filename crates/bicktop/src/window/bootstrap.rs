@@ -81,7 +81,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         initial.status_is_error = true;
     }
     if let Err(error) =
-        crate::context_menu_registry::sync_context_menu(initial.settings.context_menu_enabled)
+        crate::context_menu_registry::sync_context_menu(initial.settings.context_menu_scope)
     {
         initial.status_text = error;
         initial.status_is_error = true;
