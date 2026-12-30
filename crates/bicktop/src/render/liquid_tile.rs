@@ -18,6 +18,8 @@ pub(super) struct TileGlassParams {
     pub glare_intensity: f32,
     pub tint_opacity: f32,
     pub tint_rgb: [u8; 3],
+    pub gpu_backed: bool,
+    pub tension_dragging: bool,
 }
 
 impl<'a> Painter<'a> {
@@ -34,6 +36,30 @@ impl<'a> Painter<'a> {
         let w = (bounds.right - bounds.left).round().max(1.0) as u32;
         let h = (bounds.bottom - bounds.top).round().max(1.0) as u32;
         let glass = visual.tile_glass;
+
+        // When GPU Liquid Glass tension/fusion drag is active, the HLSL shader
+        // owns 100% of the deforming glass body, outer shadow, and white border.
+        // Skip all static rectangular D2D layers so only icon & label float on top.
+        if glass.tension_dragging {
+            return Ok(());
+        }
+
+        // For stationary GPU Liquid Glass tiles, the shader already renders the
+        // outer shadow, translucent tint, Fresnel glare, and crisp white rim
+        // directly from the SDF contour; keep only hover lighting and selection ring.
+        if glass.gpu_backed {
+            self.draw_tile_hover_lighting(visual, corner_radius, outline_width, transform_scale)?;
+            if visual.focused || visual.selected {
+                self.round_rect(
+                    bounds,
+                    corner_radius,
+                    fade(TEXT_PRIMARY, 0.0),
+                    outline,
+                    outline_width,
+                );
+            }
+            return Ok(());
+        }
 
         // 1. Soft outer glass drop shadow so the tile floats above the backdrop.
         let shadow_y = self.px(2.5).max(1.5);

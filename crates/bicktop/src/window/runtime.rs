@@ -401,7 +401,7 @@ pub(super) fn system_material_parameters(app: &App) -> Option<crate::presenter::
                             h: drag.size_dip.1 * grid.scale,
                             radius_px,
                             tension_mode,
-                            smooth_k_px: 26.0 * scale,
+                            smooth_k_px: 30.0 * scale,
                             merge_active,
                         }
                     });

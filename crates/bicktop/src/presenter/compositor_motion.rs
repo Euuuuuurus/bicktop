@@ -288,8 +288,9 @@ pub(super) fn start_root_animation(
     let opacity_name = windows::core::HSTRING::from("Opacity");
 
     if params.animation == StartAnimation::Spring && params.opening {
-        // Multi-keyframe iOS Liquid Glass jelly squash & stretch on DWM compositor.
-        let overshoot_ease = compositor.CreateCubicBezierEasingFunction(
+        // Elastic slide on DWM compositor: upward acceleration stretch,
+        // arrival braking compression, and smooth inertial settle.
+        let accel_ease = compositor.CreateCubicBezierEasingFunction(
             Vector2 { x: 0.16, y: 1.0 },
             Vector2 { x: 0.30, y: 1.0 },
         )?;
@@ -309,19 +310,19 @@ pub(super) fn start_root_animation(
             },
         )?;
         off_anim.InsertKeyFrameWithEasingFunction(
-            0.34,
+            0.42,
             Vector3 {
                 x: base_offset.0,
-                y: base_offset.1 - 8.0,
+                y: base_offset.1 - 6.0,
                 z: 0.0,
             },
-            &overshoot_ease,
+            &accel_ease,
         )?;
         off_anim.InsertKeyFrameWithEasingFunction(
-            0.66,
+            0.74,
             Vector3 {
                 x: base_offset.0,
-                y: base_offset.1 + 3.0,
+                y: base_offset.1 + 1.5,
                 z: 0.0,
             },
             &settle_ease,
@@ -343,26 +344,26 @@ pub(super) fn start_root_animation(
         sc_anim.InsertKeyFrame(
             0.0,
             Vector3 {
-                x: params.from_scale_x,
-                y: params.from_scale_y,
+                x: 1.0,
+                y: 1.0,
                 z: 1.0,
             },
         )?;
-        // Stretch tall & narrow -> squash wide & short -> subtle rebound -> rest.
+        // Upward acceleration stretch -> braking arrival squash -> rebound -> rest.
         sc_anim.InsertKeyFrameWithEasingFunction(
-            0.28,
+            0.18,
             Vector3 {
-                x: 0.91,
-                y: 1.08,
+                x: 0.955,
+                y: 1.080,
                 z: 1.0,
             },
-            &overshoot_ease,
+            &accel_ease,
         )?;
         sc_anim.InsertKeyFrameWithEasingFunction(
-            0.55,
+            0.48,
             Vector3 {
-                x: 1.055,
-                y: 0.945,
+                x: 1.022,
+                y: 0.964,
                 z: 1.0,
             },
             &settle_ease,
@@ -370,8 +371,8 @@ pub(super) fn start_root_animation(
         sc_anim.InsertKeyFrameWithEasingFunction(
             0.78,
             Vector3 {
-                x: 0.985,
-                y: 1.018,
+                x: 0.994,
+                y: 1.010,
                 z: 1.0,
             },
             &settle_ease,
@@ -379,8 +380,8 @@ pub(super) fn start_root_animation(
         sc_anim.InsertKeyFrameWithEasingFunction(
             1.0,
             Vector3 {
-                x: params.to_scale_x,
-                y: params.to_scale_y,
+                x: 1.0,
+                y: 1.0,
                 z: 1.0,
             },
             &settle_ease,
@@ -395,6 +396,14 @@ pub(super) fn start_root_animation(
             Vector3 {
                 x: base_offset.0,
                 y: base_offset.1 + params.from_offset_y,
+                z: 0.0,
+            },
+        )?;
+        off_anim.InsertKeyFrame(
+            0.18,
+            Vector3 {
+                x: base_offset.0,
+                y: base_offset.1 - 4.0,
                 z: 0.0,
             },
         )?;
@@ -415,24 +424,24 @@ pub(super) fn start_root_animation(
         sc_anim.InsertKeyFrame(
             0.0,
             Vector3 {
-                x: params.from_scale_x,
-                y: params.from_scale_y,
+                x: 1.0,
+                y: 1.0,
                 z: 1.0,
             },
         )?;
         sc_anim.InsertKeyFrame(
-            0.25,
+            0.20,
             Vector3 {
-                x: 1.04,
-                y: 0.95,
+                x: 1.022,
+                y: 0.968,
                 z: 1.0,
             },
         )?;
         sc_anim.InsertKeyFrameWithEasingFunction(
             1.0,
             Vector3 {
-                x: params.to_scale_x,
-                y: params.to_scale_y,
+                x: 0.955,
+                y: 1.075,
                 z: 1.0,
             },
             &ease,

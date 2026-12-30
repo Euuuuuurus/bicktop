@@ -333,33 +333,34 @@ fn compute_window_motion(
             }
         }
         bicktop_core::StartAnimation::Spring => {
+            let slide_dist = (height as f32 * 0.14).clamp(48.0, 140.0);
             if animation_kind == AnimationKind::StartOpen {
-                // Volume-preserving iOS Liquid Glass jelly squash & stretch.
-                let inv = 1.0 - t;
-                let env = 1.0 - inv * inv * inv;
-                let wobble = (-5.0 * t).exp() * (14.0 * t).sin();
+                // Elastic slide: upward acceleration stretches vertically,
+                // arrival braking compresses slightly, then settles to rest.
+                let deform = (1.0 - t) * (-1.1 * t).exp() * (9.8 * t).sin();
+                let overshoot = (1.0 - t) * (-2.6 * t).exp() * (7.2 * t).sin() * 8.0;
                 BackdropMotion {
-                    offset_y: (1.0 - env) * 44.0 - wobble * 10.0,
-                    scale_x: (0.80 + 0.20 * env) * (1.0 - 0.13 * wobble),
-                    scale_y: (0.74 + 0.26 * env) * (1.0 + 0.15 * wobble),
+                    offset_y: (1.0 - eased) * slide_dist - overshoot,
+                    scale_x: 1.0 - 0.065 * deform,
+                    scale_y: 1.0 + 0.115 * deform,
                     opacity,
-                    optical_boost: wobble.abs() * 1.6 + (1.0 - env) * 0.5,
+                    optical_boost: (deform.abs() * 1.5).clamp(0.0, 1.0),
                 }
             } else {
-                // Quick anticipation squash then snap inward on exit.
-                let anticipate = if t < 0.25 {
-                    (t / 0.25 * std::f32::consts::FRAC_PI_2).sin()
+                // Brief braking anticipation squash, then downward acceleration stretch.
+                let anticipate = if t < 0.22 {
+                    (t / 0.22 * std::f32::consts::PI).sin()
                 } else {
-                    (1.0 - (t - 0.25) / 0.75).max(0.0)
+                    0.0
                 };
-                let shrink = ((t - 0.18) / 0.82).clamp(0.0, 1.0);
-                let shrink_e = shrink * shrink;
+                let accel = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
+                let accel_sq = accel * accel;
                 BackdropMotion {
-                    offset_y: shrink_e * 28.0,
-                    scale_x: 1.0 + 0.045 * anticipate - 0.14 * shrink_e,
-                    scale_y: 1.0 - 0.055 * anticipate - 0.22 * shrink_e,
+                    offset_y: (1.0 - eased) * slide_dist - 4.0 * anticipate,
+                    scale_x: 1.0 + 0.022 * anticipate - 0.045 * accel_sq,
+                    scale_y: 1.0 - 0.032 * anticipate + 0.075 * accel_sq,
                     opacity,
-                    optical_boost: (1.0 - (t - 0.25).abs() * 2.0).clamp(0.0, 1.0),
+                    optical_boost: (anticipate * 0.6 + accel_sq * 0.8).clamp(0.0, 1.0),
                 }
             }
         }

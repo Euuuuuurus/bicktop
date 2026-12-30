@@ -556,7 +556,17 @@ impl<'a> Painter<'a> {
                 && bounds.left < grid.viewport_right.max(grid.grid_left + grid.grid_width)
             {
                 let visual = self.canvas_tile_visual(model, tile, tile_index, bounds, false);
-                draw_result = self.draw_lifted_canvas_tile(tile, tile_index, visual, 1.05, 1.0);
+                let gpu_tension_drag = model.system_material
+                    && model.settings.background_effect == bicktop_core::BackgroundEffect::Liquid
+                    && model.settings.tile_liquid_glass
+                    && model.settings.tile_glass_tension;
+                let (lift_scale, lift_shadow) = if gpu_tension_drag {
+                    (1.0, 0.0)
+                } else {
+                    (1.05, 1.0)
+                };
+                draw_result =
+                    self.draw_lifted_canvas_tile(tile, tile_index, visual, lift_scale, lift_shadow);
             }
         }
 

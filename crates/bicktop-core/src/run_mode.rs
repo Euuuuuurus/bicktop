@@ -85,7 +85,7 @@ impl StartAnimation {
             Self::Slide => "滑入",
             Self::Fade => "淡入",
             Self::Scale => "缩放",
-            Self::Spring => "Q弹果冻",
+            Self::Spring => "弹性滑入",
             Self::None => "无",
         }
     }

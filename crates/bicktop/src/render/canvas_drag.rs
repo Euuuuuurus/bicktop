@@ -40,14 +40,24 @@ impl<'a> Painter<'a> {
             hover_reveal_intensity: model.settings.hover_reveal_intensity,
             pointer_x: model.pointer_x,
             pointer_y: model.pointer_y,
-            tile_glass: super::liquid_tile::TileGlassParams {
-                enabled: model.settings.tile_liquid_glass,
-                refraction: model.settings.tile_glass_refraction,
-                dispersion: model.settings.tile_glass_dispersion,
-                bevel_dip: model.settings.tile_glass_bevel_dip,
-                glare_intensity: model.settings.tile_glass_glare_intensity,
-                tint_opacity: model.settings.tile_glass_tint_opacity,
-                tint_rgb: model.settings.glass_tint_color.channels(),
+            tile_glass: {
+                let gpu_backed = model.system_material
+                    && model.settings.background_effect == bicktop_core::BackgroundEffect::Liquid
+                    && model.settings.tile_liquid_glass;
+                let tension_dragging = gpu_backed
+                    && model.settings.tile_glass_tension
+                    && model.active_tile_drag.is_some();
+                super::liquid_tile::TileGlassParams {
+                    enabled: model.settings.tile_liquid_glass,
+                    refraction: model.settings.tile_glass_refraction,
+                    dispersion: model.settings.tile_glass_dispersion,
+                    bevel_dip: model.settings.tile_glass_bevel_dip,
+                    glare_intensity: model.settings.tile_glass_glare_intensity,
+                    tint_opacity: model.settings.tile_glass_tint_opacity,
+                    tint_rgb: model.settings.glass_tint_color.channels(),
+                    gpu_backed,
+                    tension_dragging,
+                }
             },
         }
     }

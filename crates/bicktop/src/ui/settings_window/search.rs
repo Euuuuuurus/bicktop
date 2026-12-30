@@ -131,8 +131,8 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::Motion,
     },
     SettingsSearchItem {
-        title: "开始菜单动画与预览（含 Q弹果冻）",
-        keywords: "start animation slide fade scale spring jelly 滑入 淡入 缩放 弹性 Q弹 果冻 预览",
+        title: "开始菜单动画与预览（含弹性滑入）",
+        keywords: "start animation slide fade scale spring elastic 滑入 淡入 缩放 弹性 弹性滑入 预览",
         page: SettingsPage::Motion,
     },
     SettingsSearchItem {
