@@ -335,6 +335,52 @@ impl SettingsWindowState {
             SettingsControlId::ManualChooseStartItems => {
                 self.post_parent(crate::window::WM_APP_IMPORT_START_PINS);
             }
+            SettingsControlId::ApplyBuiltinPreset(effect) => {
+                self.settings.apply_material_preset(effect);
+                self.save_and_notify();
+                self.set_title(&format!("Bicktop 设置 · 已应用{}预设", effect.label()));
+            }
+            SettingsControlId::PresetNameInput => {
+                self.search_focused = false;
+                self.preset_name_focused = true;
+            }
+            SettingsControlId::SaveCurrentPreset => {
+                let store = bicktop_core::ConfigPresetStore::new(self.presets_path());
+                match store.add_or_replace(&self.preset_name_draft, &self.settings) {
+                    Ok(updated) => {
+                        self.presets = updated;
+                        self.preset_name_draft.clear();
+                        self.preset_name_focused = false;
+                        self.clamp_scroll();
+                        self.set_title("Bicktop 设置 · 已保存当前配置为预设");
+                    }
+                    Err(error) => {
+                        self.set_title(&format!("Bicktop 设置 · 保存预设失败：{error}"));
+                    }
+                }
+            }
+            SettingsControlId::ApplyUserPreset(index) => {
+                if let Some(preset) = self.presets.get(index).cloned() {
+                    self.settings.apply_preset_settings(&preset.settings);
+                    self.save_and_notify();
+                    self.set_title(&format!("Bicktop 设置 · 已应用预设「{}」", preset.name));
+                }
+            }
+            SettingsControlId::DeleteUserPreset(index) => {
+                if let Some(id) = self.presets.get(index).map(|p| p.id.clone()) {
+                    let store = bicktop_core::ConfigPresetStore::new(self.presets_path());
+                    match store.delete(&id) {
+                        Ok(updated) => {
+                            self.presets = updated;
+                            self.clamp_scroll();
+                            self.set_title("Bicktop 设置 · 已删除预设");
+                        }
+                        Err(error) => {
+                            self.set_title(&format!("Bicktop 设置 · 删除预设失败：{error}"));
+                        }
+                    }
+                }
+            }
             SettingsControlId::ResyncDesktop => {
                 self.post_parent(crate::window::WM_APP_SYNC_START_PINS);
             }
@@ -344,6 +390,9 @@ impl SettingsWindowState {
                         Ok(new_dir) => {
                             self.store =
                                 bicktop_core::SettingsStore::new(new_dir.join("settings.json"));
+                            self.presets =
+                                bicktop_core::ConfigPresetStore::new(new_dir.join("presets.json"))
+                                    .load();
                             self.set_title("Bicktop 设置 · 已切换配置目录");
                             self.post_parent(crate::window::WM_APP_SETTINGS_CHANGED);
                         }
@@ -483,6 +532,14 @@ impl SettingsWindowState {
             }
             _ => {}
         }
+    }
+
+    fn presets_path(&self) -> PathBuf {
+        self.store
+            .path()
+            .parent()
+            .map(|p| p.join("presets.json"))
+            .unwrap_or_else(|| PathBuf::from("presets.json"))
     }
 
     fn post_parent(&self, msg: u32) {

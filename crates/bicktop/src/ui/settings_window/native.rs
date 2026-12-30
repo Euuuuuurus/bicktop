@@ -94,6 +94,9 @@ struct SettingsWindowState {
     color_picker: Option<picker::ColorPickerSession>,
     search_query: String,
     search_focused: bool,
+    preset_name_draft: String,
+    preset_name_focused: bool,
+    presets: Vec<bicktop_core::ConfigPreset>,
     editing_slider: Option<(SettingsControlId, String)>,
     collapsed_sections: u32,
 }
@@ -120,7 +123,7 @@ impl SettingsWindowState {
 
     pub(super) fn layout(&self) -> Option<SettingsLayout> {
         let (width, height, scale) = self.metrics()?;
-        Some(SettingsLayout::new_with_state(
+        Some(SettingsLayout::new_with_presets(
             self.page,
             width,
             height,
@@ -129,6 +132,7 @@ impl SettingsWindowState {
             &self.settings,
             &self.search_query,
             self.collapsed_sections,
+            &self.presets,
         ))
     }
 
@@ -260,6 +264,14 @@ fn open_or_activate_for_page(
     } else {
         SettingsSectionId::LiquidTileOptics.bit()
     };
+    let preset_store = bicktop_core::ConfigPresetStore::new(
+        store
+            .path()
+            .parent()
+            .map(|p| p.join("presets.json"))
+            .unwrap_or_else(|| std::path::PathBuf::from("presets.json")),
+    );
+    let presets = preset_store.load();
     let state = Box::new(SettingsWindowState {
         hwnd: HWND::default(),
         parent,
@@ -279,6 +291,9 @@ fn open_or_activate_for_page(
         color_picker: None,
         search_query: String::new(),
         search_focused: false,
+        preset_name_draft: String::new(),
+        preset_name_focused: false,
+        presets,
         editing_slider: None,
         collapsed_sections: default_collapsed,
     });
@@ -525,6 +540,9 @@ unsafe extern "system" fn settings_window_proc(
                 if id != Some(SettingsControlId::SearchBox) {
                     state.search_focused = false;
                 }
+                if id != Some(SettingsControlId::PresetNameInput) {
+                    state.preset_name_focused = false;
+                }
                 state.set_visual(id, id);
                 state.active_slider = id.filter(|id| id.is_slider());
                 if let Some(slider) = state.active_slider {
@@ -571,6 +589,17 @@ unsafe extern "system" fn settings_window_proc(
                         && let Some((_, buf)) = state.editing_slider.as_mut()
                     {
                         buf.pop();
+                    }
+                    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+                    return LRESULT(0);
+                }
+                if state.preset_name_focused {
+                    if key == VK_ESCAPE.0 {
+                        state.preset_name_focused = false;
+                    } else if key == VK_BACK.0 {
+                        state.preset_name_draft.pop();
+                    } else if key == VK_RETURN.0 {
+                        state.activate_control(SettingsControlId::SaveCurrentPreset);
                     }
                     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
                     return LRESULT(0);
@@ -656,7 +685,13 @@ unsafe extern "system" fn settings_window_proc(
                             if written > 0 {
                                 buf.truncate((written as usize) / 2);
                                 let text = String::from_utf16_lossy(&buf);
-                                if state.search_focused && state.search_query.chars().count() < 32 {
+                                if state.preset_name_focused
+                                    && state.preset_name_draft.chars().count() < 24
+                                {
+                                    state.preset_name_draft.push_str(&text);
+                                } else if state.search_focused
+                                    && state.search_query.chars().count() < 32
+                                {
                                     state.search_query.push_str(&text);
                                     state.scroll_dip = 0.0;
                                 }
@@ -680,6 +715,14 @@ unsafe extern "system" fn settings_window_proc(
                         buf.push(ch);
                         let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
                     }
+                    return LRESULT(0);
+                }
+                if state.preset_name_focused
+                    && !ch.is_control()
+                    && state.preset_name_draft.chars().count() < 24
+                {
+                    state.preset_name_draft.push(ch);
+                    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
                     return LRESULT(0);
                 }
                 if state.search_focused

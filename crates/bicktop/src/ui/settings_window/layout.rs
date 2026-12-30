@@ -122,6 +122,11 @@ pub enum SettingsControlId {
     SyncUserStartMenu,
     ManualChooseStartItems,
     ResyncDesktop,
+    ApplyBuiltinPreset(BackgroundEffect),
+    PresetNameInput,
+    SaveCurrentPreset,
+    ApplyUserPreset(usize),
+    DeleteUserPreset(usize),
     ConfigStorage(crate::config_dir::ConfigStorageLocation),
     ExportBackup,
     ImportBackup,
@@ -266,6 +271,7 @@ impl SettingsLayout {
             settings,
             "",
             0,
+            &[],
         )
     }
 
@@ -289,9 +295,11 @@ impl SettingsLayout {
             settings,
             search_query,
             0,
+            &[],
         )
     }
 
+    #[cfg(test)]
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_state(
@@ -313,6 +321,33 @@ impl SettingsLayout {
             settings,
             search_query,
             collapsed_sections,
+            &[],
+        )
+    }
+
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_presets(
+        page: SettingsPage,
+        width_px: u32,
+        height_px: u32,
+        scale: f32,
+        requested_scroll_dip: f32,
+        settings: &Settings,
+        search_query: &str,
+        collapsed_sections: u32,
+        presets: &[bicktop_core::ConfigPreset],
+    ) -> Self {
+        compute_layout(
+            page,
+            width_px,
+            height_px,
+            scale,
+            requested_scroll_dip,
+            settings,
+            search_query,
+            collapsed_sections,
+            presets,
         )
     }
 
@@ -387,6 +422,7 @@ fn compute_layout(
     settings: &Settings,
     search_query: &str,
     collapsed_sections: u32,
+    presets: &[bicktop_core::ConfigPreset],
 ) -> SettingsLayout {
     let scale = scale.max(0.5);
     let width_dip = width_px as f32 / scale;
@@ -441,7 +477,7 @@ fn compute_layout(
             SettingsPage::TilesAndLayout => pages::build_tiles(&mut builder, settings),
             SettingsPage::Motion => general::build_motion(&mut builder),
             SettingsPage::ListView => pages::build_list(&mut builder),
-            SettingsPage::ConfigAndSync => pages::build_config_and_sync(&mut builder),
+            SettingsPage::ConfigAndSync => pages::build_config_and_sync(&mut builder, presets),
             SettingsPage::TaskbarHost => pages::build_taskbar_host(&mut builder, settings),
             SettingsPage::About => general::build_about(&mut builder),
         }

@@ -73,8 +73,11 @@ pub fn close_all() {
     }
 }
 
-pub fn open(parent: HWND, settings: Settings, store: SettingsStore) -> Result<(), String> {
+pub fn open(parent: HWND, mut settings: Settings, store: SettingsStore) -> Result<(), String> {
     close_all();
+    if !settings.onboarding_completed {
+        settings.apply_material_preset(settings.background_effect);
+    }
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?;
     let hinst = HINSTANCE(instance.0);
     let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default();
@@ -255,16 +258,18 @@ unsafe extern "system" fn wnd_proc(
                     0 => {
                         if hit((28.0, 98.0, 272.0, 188.0), x, y) {
                             state.settings.run_mode = RunMode::Start;
-                            if state.settings.background_effect == BackgroundEffect::Custom {
-                                state
-                                    .settings
-                                    .select_background_effect(BackgroundEffect::Acrylic);
-                            }
+                            let next =
+                                if state.settings.background_effect == BackgroundEffect::Custom {
+                                    BackgroundEffect::Acrylic
+                                } else {
+                                    state.settings.background_effect
+                                };
+                            state.settings.apply_material_preset(next);
                         } else if hit((320.0, 98.0, 272.0, 188.0), x, y) {
                             state.settings.run_mode = RunMode::Desktop;
                             state
                                 .settings
-                                .select_background_effect(BackgroundEffect::Custom);
+                                .apply_material_preset(BackgroundEffect::Custom);
                         } else if state.settings.run_mode == RunMode::Start {
                             let choices = [
                                 BackgroundEffect::Acrylic,
@@ -273,7 +278,7 @@ unsafe extern "system" fn wnd_proc(
                             ];
                             for (i, eff) in choices.into_iter().enumerate() {
                                 if hit((28.0 + i as f32 * 194.0, 330.0, 176.0, 118.0), x, y) {
-                                    state.settings.select_background_effect(eff);
+                                    state.settings.apply_material_preset(eff);
                                 }
                             }
                         }

@@ -269,7 +269,107 @@ pub(super) fn draw_config_and_sync(
     accent_rgb: [u8; 3],
     hovered: Option<SettingsControlId>,
     pressed: Option<SettingsControlId>,
+    presets: &[bicktop_core::ConfigPreset],
+    preset_name_draft: &str,
+    preset_name_focused: bool,
 ) {
+    let builtin_labels = [
+        (bicktop_core::BackgroundEffect::Acrylic, "亚克力预设"),
+        (bicktop_core::BackgroundEffect::Liquid, "液态玻璃预设"),
+        (bicktop_core::BackgroundEffect::Custom, "自定义预设"),
+    ];
+    for (effect, label) in builtin_labels {
+        button_ctrl(
+            draw,
+            text,
+            layout,
+            SettingsControlId::ApplyBuiltinPreset(effect),
+            label,
+            settings.background_effect == effect,
+            hovered,
+            pressed,
+            accent_rgb,
+        );
+    }
+    if let Some(input_rect) = layout.control(SettingsControlId::PresetNameInput) {
+        let stroke = if preset_name_focused {
+            rgba(accent_rgb, 0.90)
+        } else if hovered == Some(SettingsControlId::PresetNameInput) {
+            white(0.32)
+        } else {
+            white(0.16)
+        };
+        draw.rounded(input_rect, 4.0, rgba([24, 28, 34], 0.95), Some(stroke));
+        let (display, alpha) = if preset_name_draft.is_empty() {
+            ("输入预设名称（留空自动命名）", 0.45)
+        } else {
+            (preset_name_draft, 0.94)
+        };
+        draw.text(
+            text,
+            display,
+            DipRect::new(
+                input_rect.x + 12.0,
+                input_rect.y + 10.0,
+                (input_rect.width - 24.0).max(1.0),
+                20.0,
+            ),
+            13.0,
+            WEIGHT_NORMAL,
+            white(alpha),
+        );
+    }
+    button_ctrl(
+        draw,
+        text,
+        layout,
+        SettingsControlId::SaveCurrentPreset,
+        "保存当前配置",
+        true,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
+    for (i, preset) in presets.iter().enumerate() {
+        let apply_id = SettingsControlId::ApplyUserPreset(i);
+        let del_id = SettingsControlId::DeleteUserPreset(i);
+        if let Some(apply_rect) = layout.control(apply_id) {
+            let label_w = (apply_rect.x - layout.content_x - 12.0).max(60.0);
+            let row_bg = DipRect::new(
+                layout.content_x,
+                apply_rect.y,
+                layout.content_width,
+                apply_rect.height,
+            );
+            draw.rounded(row_bg, 4.0, rgba([32, 36, 44], 0.72), Some(white(0.08)));
+            let summary = format!(
+                "{}  ·  {}（面板圆角 {} / 磁贴圆角 {}）",
+                preset.name,
+                preset.settings.background_effect.label(),
+                if preset.settings.background_effect == bicktop_core::BackgroundEffect::Liquid {
+                    preset.settings.liquid_glass_radius_dip.round() as i32
+                } else {
+                    preset.settings.panel_radius_dip.round() as i32
+                },
+                preset.settings.tile_corner_radius_dip.round() as i32
+            );
+            draw.text(
+                text,
+                &summary,
+                DipRect::new(layout.content_x + 12.0, apply_rect.y + 8.0, label_w, 20.0),
+                12.5,
+                WEIGHT_NORMAL,
+                white(0.90),
+            );
+        }
+        button_ctrl(
+            draw, text, layout, apply_id, "应用", false, hovered, pressed, accent_rgb,
+        );
+        button_ctrl(
+            draw, text, layout, del_id, "删除", false, hovered, pressed, accent_rgb,
+        );
+    }
+
     button_ctrl(
         draw,
         text,

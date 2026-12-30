@@ -660,6 +660,108 @@ impl Settings {
     pub fn select_background_effect(&mut self, effect: BackgroundEffect) {
         self.background_effect = effect;
     }
+
+    /// Applies a curated built-in material preset modeled after the author's
+    /// tuned configuration while keeping machine/lifecycle preferences intact.
+    pub fn apply_material_preset(&mut self, effect: BackgroundEffect) {
+        self.background_effect = effect;
+        self.tile_scale = 1.15;
+        self.tile_gap_dip = 6.0;
+        self.group_gap_dip = 42.0;
+        self.group_units = 6;
+        self.default_tile_size = TileSize::Small;
+        self.tile_color_mode = TileColorMode::ThemeGray;
+        self.window_shadow = WindowShadowLevel::Soft;
+        self.hover_reveal_intensity = 0.5;
+        self.follow_system_theme = true;
+        self.theme_color = parse_hex_color("#BFBFBF").expect("static color");
+        self.start_animation = StartAnimation::Spring;
+        self.tile_reveal_mode = TileRevealMode::Simplified;
+        self.tile_drag_avoidance = true;
+        self.taskbar_start_style = TaskbarStartStyle::BicktopLogo;
+        self.taskbar_start_color_mode = TaskbarStartColorMode::AutoMonochrome;
+
+        match effect {
+            BackgroundEffect::Liquid => {
+                self.liquid_glass_radius_dip = 15.0;
+                self.panel_radius_dip = 0.0;
+                self.tile_corner_radius_dip = 8.0;
+                self.tile_opacity = 0.60;
+                self.glass_tint_color = parse_hex_color("#0B0F14").expect("static color");
+                self.glass_tint_opacity = 0.11;
+                self.refraction_strength = 2.5;
+                self.glass_dispersion = 2.0;
+                self.glass_blur_sigma = 3.0;
+                self.glass_bevel_dip = 100.0;
+                self.glass_glare_intensity = 0.05;
+                self.tile_liquid_glass = true;
+                self.tile_glass_tension = true;
+                self.tile_glass_refraction = 4.0;
+                self.tile_glass_dispersion = 1.0;
+                self.tile_glass_bevel_dip = 80.0;
+                self.tile_glass_blur_sigma = 14.0;
+                self.tile_glass_glare_intensity = 0.15;
+                self.tile_glass_tint_opacity = 1.0;
+            }
+            BackgroundEffect::Acrylic => {
+                self.panel_radius_dip = 0.0;
+                self.tile_corner_radius_dip = 0.0;
+                self.tile_liquid_glass = false;
+                self.tile_opacity = 0.60;
+                self.background_transparency = 0.47;
+                self.blur_sigma = 0.0;
+                self.tint_color = parse_hex_color("#14181E").expect("static color");
+                self.tint_opacity = 0.18;
+            }
+            BackgroundEffect::Custom => {
+                self.panel_radius_dip = 0.0;
+                self.tile_corner_radius_dip = 0.0;
+                self.tile_liquid_glass = false;
+                self.background_source = if self.run_mode == RunMode::Desktop {
+                    BackgroundSource::Desktop
+                } else {
+                    BackgroundSource::Solid
+                };
+                self.background_solid_color = parse_hex_color("#1B1F28").expect("static color");
+                self.wallpaper_brightness = -0.15;
+                self.tile_opacity = 0.78;
+            }
+        }
+        self.sanitize();
+    }
+
+    /// Applies visual/theme/tile/motion settings from a saved preset while
+    /// keeping machine-local lifecycle preferences unchanged.
+    pub fn apply_preset_settings(&mut self, preset: &Settings) {
+        let keep_onboarding = self.onboarding_completed;
+        let keep_last_seen = self.last_seen_version.clone();
+        let keep_auto_update = self.auto_check_updates;
+        let keep_show_tutorial = self.show_tutorial_after_update;
+        let keep_startup = self.launch_on_startup;
+        let keep_ctx_scope = self.context_menu_scope;
+        let keep_ctx_enabled = self.context_menu_enabled;
+        let keep_hide_tray = self.hide_tray_icon;
+        let keep_run_mode = self.run_mode;
+        let keep_win_key = self.start_win_key_enabled;
+        let keep_hotkey = self.start_hotkey;
+        let keep_taskbar_btn = self.taskbar_start_button_enabled;
+
+        *self = preset.clone();
+
+        self.onboarding_completed = keep_onboarding;
+        self.last_seen_version = keep_last_seen;
+        self.auto_check_updates = keep_auto_update;
+        self.show_tutorial_after_update = keep_show_tutorial;
+        self.launch_on_startup = keep_startup;
+        self.context_menu_scope = keep_ctx_scope;
+        self.context_menu_enabled = keep_ctx_enabled;
+        self.hide_tray_icon = keep_hide_tray;
+        self.run_mode = keep_run_mode;
+        self.start_win_key_enabled = keep_win_key;
+        self.start_hotkey = keep_hotkey;
+        self.taskbar_start_button_enabled = keep_taskbar_btn;
+        self.sanitize();
+    }
     /// Effective animation-time multiplier. The operating system or the
     /// explicit reduce-motion preference can disable motion entirely.
     #[must_use]
@@ -1542,5 +1644,156 @@ mod tests {
         assert!(!loaded.settings.show_tutorial_after_update);
         assert_eq!(loaded.settings.last_seen_version, "3.2.0");
         assert!(loaded.field_errors.is_empty());
+    }
+
+    #[test]
+    fn curated_material_presets_and_user_preset_store_round_trip() {
+        let mut liquid = Settings::default();
+        liquid.apply_material_preset(BackgroundEffect::Liquid);
+        assert_eq!(liquid.background_effect, BackgroundEffect::Liquid);
+        assert_eq!(liquid.panel_radius_dip, 0.0);
+        assert_eq!(liquid.tile_corner_radius_dip, 8.0);
+        assert!(liquid.tile_liquid_glass);
+        assert_eq!(liquid.glass_bevel_dip, 100.0);
+        assert_eq!(liquid.tile_glass_refraction, 4.0);
+
+        let mut acrylic = Settings::default();
+        acrylic.apply_material_preset(BackgroundEffect::Acrylic);
+        assert_eq!(acrylic.background_effect, BackgroundEffect::Acrylic);
+        assert_eq!(acrylic.panel_radius_dip, 0.0);
+        assert_eq!(acrylic.tile_corner_radius_dip, 0.0);
+        assert!(!acrylic.tile_liquid_glass);
+        assert_eq!(acrylic.blur_sigma, 0.0);
+
+        let mut custom = Settings::default();
+        custom.apply_material_preset(BackgroundEffect::Custom);
+        assert_eq!(custom.background_effect, BackgroundEffect::Custom);
+        assert_eq!(custom.panel_radius_dip, 0.0);
+        assert_eq!(custom.tile_corner_radius_dip, 0.0);
+        assert!(!custom.tile_liquid_glass);
+
+        let root = std::env::temp_dir().join(format!(
+            "bicktop-presets-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let store = ConfigPresetStore::new(root.join("presets.json"));
+        let saved = store.add_or_replace("我的玻璃", &liquid).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "我的玻璃");
+        assert_eq!(store.load().len(), 1);
+
+        let mut target = Settings {
+            onboarding_completed: true,
+            last_seen_version: "3.2.0".to_owned(),
+            launch_on_startup: true,
+            run_mode: RunMode::Desktop,
+            ..Settings::default()
+        };
+        target.apply_preset_settings(&saved[0].settings);
+        assert!(target.onboarding_completed);
+        assert_eq!(target.last_seen_version, "3.2.0");
+        assert!(target.launch_on_startup);
+        assert_eq!(target.run_mode, RunMode::Desktop);
+        assert_eq!(target.background_effect, BackgroundEffect::Liquid);
+        assert_eq!(target.tile_glass_refraction, 4.0);
+
+        let after_del = store.delete(&saved[0].id).unwrap();
+        assert!(after_del.is_empty());
+    }
+}
+
+/// Named configuration preset saved by the user.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConfigPreset {
+    pub id: String,
+    pub name: String,
+    pub settings: Settings,
+}
+
+/// Atomic JSON persistence store for user-saved configuration presets.
+#[derive(Clone, Debug)]
+pub struct ConfigPresetStore {
+    path: PathBuf,
+}
+
+impl ConfigPresetStore {
+    pub const MAX_PRESETS: usize = 16;
+
+    #[must_use]
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    #[must_use]
+    pub fn load(&self) -> Vec<ConfigPreset> {
+        let Ok(bytes) = fs::read(&self.path) else {
+            return Vec::new();
+        };
+        serde_json::from_slice::<Vec<ConfigPreset>>(&bytes).unwrap_or_default()
+    }
+
+    pub fn save_all(&self, presets: &[ConfigPreset]) -> io::Result<()> {
+        let parent = self.path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "presets path has no parent")
+        })?;
+        fs::create_dir_all(parent)?;
+        let mut bytes = serde_json::to_vec_pretty(presets)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        bytes.push(b'\n');
+        let file_name = self
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("presets.json");
+        let temporary = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+        fs::write(&temporary, bytes)?;
+        fs::rename(&temporary, &self.path)?;
+        Ok(())
+    }
+
+    pub fn add_or_replace(&self, name: &str, settings: &Settings) -> io::Result<Vec<ConfigPreset>> {
+        let mut presets = self.load();
+        let mut clean_settings = settings.clone();
+        clean_settings.sanitize();
+        let trimmed = name.trim();
+        let final_name = if trimmed.is_empty() {
+            format!("预设 {}", presets.len() + 1)
+        } else {
+            trimmed.chars().take(24).collect()
+        };
+        if let Some(existing) = presets.iter_mut().find(|p| p.name == final_name) {
+            existing.settings = clean_settings;
+        } else {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            presets.push(ConfigPreset {
+                id: format!("preset-{stamp}"),
+                name: final_name,
+                settings: clean_settings,
+            });
+            if presets.len() > Self::MAX_PRESETS {
+                presets.remove(0);
+            }
+        }
+        self.save_all(&presets)?;
+        Ok(presets)
+    }
+
+    pub fn delete(&self, id: &str) -> io::Result<Vec<ConfigPreset>> {
+        let mut presets = self.load();
+        presets.retain(|p| p.id != id);
+        self.save_all(&presets)?;
+        Ok(presets)
     }
 }

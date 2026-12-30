@@ -171,6 +171,11 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::ConfigAndSync,
     },
     SettingsSearchItem {
+        title: "配置预设（保存当前自定义配置 / 切换内置预设）",
+        keywords: "preset save config liquid acrylic custom 预设 保存 配置 液态 亚克力 自定义",
+        page: SettingsPage::ConfigAndSync,
+    },
+    SettingsSearchItem {
         title: "导出 / 导入配置备份与恢复默认",
         keywords: "export import backup reset 导出 导入 备份 重置 恢复默认",
         page: SettingsPage::ConfigAndSync,

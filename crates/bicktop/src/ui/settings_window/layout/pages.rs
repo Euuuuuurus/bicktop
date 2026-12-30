@@ -285,7 +285,68 @@ pub(super) fn build_list(builder: &mut LayoutBuilder) {
     builder.end_group();
 }
 
-pub(super) fn build_config_and_sync(builder: &mut LayoutBuilder) {
+pub(super) fn build_config_and_sync(
+    builder: &mut LayoutBuilder,
+    presets: &[bicktop_core::ConfigPreset],
+) {
+    builder.section("配置预设");
+    builder.body("内置预设会应用推荐外观与布局（亚克力与自定义均无圆角）");
+    let gap = 8.0_f32;
+    let btn_w = ((builder.content_width - gap * 2.0) / 3.0).max(80.0);
+    let effects = [
+        BackgroundEffect::Acrylic,
+        BackgroundEffect::Liquid,
+        BackgroundEffect::Custom,
+    ];
+    for (i, eff) in effects.into_iter().enumerate() {
+        builder.push_control(
+            SettingsControlId::ApplyBuiltinPreset(eff),
+            DipRect::new(
+                builder.x + i as f32 * (btn_w + gap),
+                builder.y,
+                btn_w,
+                CONTROL_HEIGHT_DIP,
+            ),
+        );
+    }
+    builder.y += CONTROL_HEIGHT_DIP + ROW_GAP_DIP + 4.0;
+
+    let save_w = 132.0_f32.min(builder.content_width * 0.4);
+    let input_w = (builder.content_width - save_w - gap).max(120.0);
+    builder.push_control(
+        SettingsControlId::PresetNameInput,
+        DipRect::new(builder.x, builder.y, input_w, CONTROL_HEIGHT_DIP),
+    );
+    builder.push_control(
+        SettingsControlId::SaveCurrentPreset,
+        DipRect::new(
+            builder.x + input_w + gap,
+            builder.y,
+            save_w,
+            CONTROL_HEIGHT_DIP,
+        ),
+    );
+    builder.y += CONTROL_HEIGHT_DIP + ROW_GAP_DIP;
+
+    if !presets.is_empty() {
+        builder.sub_gap();
+        let action_w = 64.0_f32;
+        for (i, _) in presets.iter().enumerate() {
+            let del_x = builder.right - action_w;
+            let apply_x = del_x - gap - action_w;
+            builder.push_control(
+                SettingsControlId::ApplyUserPreset(i),
+                DipRect::new(apply_x, builder.y, action_w, 34.0),
+            );
+            builder.push_control(
+                SettingsControlId::DeleteUserPreset(i),
+                DipRect::new(del_x, builder.y, action_w, 34.0),
+            );
+            builder.y += 34.0 + ROW_GAP_DIP;
+        }
+    }
+    builder.end_group();
+
     builder.section("桌面与开始屏幕同步");
     builder.right_button(SettingsControlId::ResyncDesktop, "重新同步桌面磁贴");
     builder.switch_row(

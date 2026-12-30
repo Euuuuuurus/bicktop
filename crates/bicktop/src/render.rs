@@ -771,9 +771,20 @@ pub(crate) fn live_tile_lens_rects(app: &App) -> Vec<crate::presenter::TileLensR
     }
     let from_board = drag_from_board.as_ref().unwrap_or(current_board);
     let display_board = drag_to_board.as_ref().unwrap_or(current_board);
-    let from_layout_owned = active_drag.map(|_| grid.grouped_layout(from_board));
-    let target_layout_owned = (active_drag.is_some() || active_group_drag.is_some())
-        .then(|| grid.grouped_layout(display_board));
+    let from_layout_owned = active_drag.map(|_| {
+        bicktop_core::pack_grouped_preserving_bands(from_board, &base_layout, grid.tile_gap_dip)
+    });
+    let target_layout_owned = if active_drag.is_some() {
+        Some(bicktop_core::pack_grouped_preserving_bands(
+            display_board,
+            &base_layout,
+            grid.tile_gap_dip,
+        ))
+    } else if active_group_drag.is_some() {
+        Some(grid.grouped_layout(display_board))
+    } else {
+        None
+    };
     let from_layout = from_layout_owned.as_ref().unwrap_or(&base_layout);
     let layout = target_layout_owned.as_ref().unwrap_or(&base_layout);
     let reorder_progress = active_drag.map_or(1.0, |drag| {

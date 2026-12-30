@@ -45,6 +45,9 @@ pub struct SettingsRenderState<'a> {
     pub search_focused: bool,
     pub editing_slider: Option<(SettingsControlId, &'a str)>,
     pub collapsed_sections: u32,
+    pub presets: &'a [bicktop_core::ConfigPreset],
+    pub preset_name_draft: &'a str,
+    pub preset_name_focused: bool,
 }
 
 impl<'a> Drawing<'a> {
@@ -185,7 +188,7 @@ pub fn render_settings_frame(
         return Err("设置窗口尺寸无效".to_owned());
     }
     let scale = scale.max(0.5);
-    let layout = SettingsLayout::new_with_state(
+    let layout = SettingsLayout::new_with_presets(
         page,
         width,
         height,
@@ -194,6 +197,7 @@ pub fn render_settings_frame(
         settings,
         state.search_query,
         state.collapsed_sections,
+        state.presets,
     );
     let _com = ComGuard::new();
     let surface = RenderSurface::new(width, height)?;
@@ -257,6 +261,9 @@ pub fn render_settings_frame(
             state.hovered,
             state.pressed,
             state.editing_slider,
+            state.presets,
+            state.preset_name_draft,
+            state.preset_name_focused,
         );
     }
     unsafe {

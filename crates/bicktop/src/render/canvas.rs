@@ -67,9 +67,20 @@ impl<'a> Painter<'a> {
         }
         let from_board = drag_from_board.as_ref().unwrap_or(current_board);
         let display_board = drag_to_board.as_ref().unwrap_or(current_board);
-        let from_layout_owned = active_drag.map(|_| grid.grouped_layout(from_board));
-        let target_layout_owned = (active_drag.is_some() || active_group_drag.is_some())
-            .then(|| grid.grouped_layout(display_board));
+        let from_layout_owned = active_drag.map(|_| {
+            bicktop_core::pack_grouped_preserving_bands(from_board, &base_layout, grid.tile_gap_dip)
+        });
+        let target_layout_owned = if active_drag.is_some() {
+            Some(bicktop_core::pack_grouped_preserving_bands(
+                display_board,
+                &base_layout,
+                grid.tile_gap_dip,
+            ))
+        } else if active_group_drag.is_some() {
+            Some(grid.grouped_layout(display_board))
+        } else {
+            None
+        };
         let from_layout = from_layout_owned.as_ref().unwrap_or(&base_layout);
         let layout = target_layout_owned.as_ref().unwrap_or(&base_layout);
         let reorder_progress = active_drag.map_or(1.0, |drag| {
@@ -112,7 +123,19 @@ impl<'a> Painter<'a> {
         {
             let stride = bicktop_core::tile_style::GRID_UNIT_DIP + grid.tile_gap_dip;
             let content_rows = ((group.content_bottom - group.content_top) / stride).ceil() as u16;
-            let guide_rows = content_rows.max(dest_row + 4).min(64);
+            let has_group_below = layout.groups.iter().any(|other| {
+                other.group_id != group.group_id
+                    && (other.header_rect.x - group.header_rect.x).abs() <= 1.0
+                    && other.header_rect.y > group.header_rect.y
+            });
+            let guide_rows = if has_group_below {
+                content_rows.max(1)
+            } else {
+                content_rows
+                    .max(dest_row + 1)
+                    .min(content_rows.saturating_add(2))
+                    .min(64)
+            };
             let guide_stroke = fade(TEXT_PRIMARY, 0.06);
             let clear = fade(TEXT_PRIMARY, 0.0);
             let radius = self.px(4.0);

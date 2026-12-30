@@ -31,6 +31,9 @@ pub(super) fn paint_settings(hwnd: HWND) {
                 .as_ref()
                 .map(|(id, buf)| (*id, buf.as_str())),
             collapsed_sections: state.collapsed_sections,
+            presets: &state.presets,
+            preset_name_draft: &state.preset_name_draft,
+            preset_name_focused: state.preset_name_focused,
         },
     );
     if let Ok(mut frame) = rendered {
@@ -52,6 +55,9 @@ pub(super) fn paint_settings(hwnd: HWND) {
                             .as_ref()
                             .map(|(id, buf)| (*id, buf.as_str())),
                         collapsed_sections: state.collapsed_sections,
+                        presets: &state.presets,
+                        preset_name_draft: &state.preset_name_draft,
+                        preset_name_focused: state.preset_name_focused,
                     },
                 )
                 && let Ok(blended) =
@@ -84,6 +90,9 @@ pub(super) fn paint_settings(hwnd: HWND) {
                         search_focused: false,
                         editing_slider: None,
                         collapsed_sections: state.collapsed_sections,
+                        presets: &state.presets,
+                        preset_name_draft: &state.preset_name_draft,
+                        preset_name_focused: state.preset_name_focused,
                     },
                 )
                 && let Ok(blended) =

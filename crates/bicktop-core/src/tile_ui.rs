@@ -371,6 +371,137 @@ pub fn pack_grouped_with_metrics(
     }
 }
 
+/// Repack tiles while keeping every existing group band frozen at its exact
+/// position from `base`. Used during tile-drag preview so hovering or moving
+/// tiles inside one group never shifts, reflows, or swaps unrelated groups.
+#[must_use]
+pub fn pack_grouped_preserving_bands(
+    board: &TileBoard,
+    base: &GroupedLayout,
+    tile_gap_dip: f32,
+) -> GroupedLayout {
+    let columns = sanitize_columns(base.columns);
+    let tile_gap = tile_gap_dip.clamp(0.0, 16.0);
+    let mut groups: Vec<GroupBand> = Vec::with_capacity(board.groups.len());
+    let mut placements: Vec<GridPlacement> = Vec::with_capacity(board.tiles.len());
+
+    let mut used_cols: Vec<f32> = Vec::new();
+    let mut max_right = f32::NEG_INFINITY;
+    let mut col_bottoms: Vec<(f32, f32)> = Vec::new();
+    for g in &base.groups {
+        max_right = max_right.max(g.header_rect.x + g.header_rect.width);
+        let gb = if g.collapsed {
+            g.header_rect.y + g.header_rect.height
+        } else {
+            g.content_bottom.max(g.content_top)
+        } + GROUP_BOTTOM_GAP_DIP;
+        if let Some((_, b)) = col_bottoms
+            .iter_mut()
+            .find(|(cx, _)| (*cx - g.header_rect.x).abs() <= 1.0)
+        {
+            *b = b.max(gb);
+        } else {
+            used_cols.push(g.header_rect.x);
+            col_bottoms.push((g.header_rect.x, gb));
+        }
+    }
+
+    for section in &board.groups {
+        let tile_indices: Vec<usize> = board
+            .tiles
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, t)| (t.group == section.id).then_some(idx))
+            .collect();
+        let (header_rect, content_top, base_bottom) =
+            if let Some(prev) = base.groups.iter().find(|g| g.group_id == section.id) {
+                (prev.header_rect, prev.content_top, prev.content_bottom)
+            } else {
+                // Newly created group preview: place into an unused column on the
+                // right if available, otherwise beneath the shortest existing column.
+                let (nx, ny) = if used_cols.len() < usize::from(base.group_columns) {
+                    let x = if max_right.is_finite() {
+                        max_right + GROUP_COLUMN_GAP_DIP
+                    } else {
+                        0.0
+                    };
+                    max_right = x + base.group_width;
+                    used_cols.push(x);
+                    col_bottoms.push((x, GROUP_HEADER_HEIGHT_DIP + GROUP_CONTENT_GAP_DIP));
+                    (x, 0.0)
+                } else if let Some((sx, sb)) = col_bottoms
+                    .iter()
+                    .min_by(|(ax, ab), (bx, bb)| ab.total_cmp(bb).then_with(|| ax.total_cmp(bx)))
+                    .copied()
+                {
+                    (sx, sb)
+                } else {
+                    (0.0, 0.0)
+                };
+                (
+                    GridRect {
+                        x: nx,
+                        y: ny,
+                        width: base.group_width,
+                        height: GROUP_HEADER_HEIGHT_DIP,
+                    },
+                    ny + GROUP_HEADER_HEIGHT_DIP + GROUP_CONTENT_GAP_DIP,
+                    ny + GROUP_HEADER_HEIGHT_DIP + GROUP_CONTENT_GAP_DIP,
+                )
+            };
+        let mut content_bottom = if section.collapsed {
+            header_rect.y + header_rect.height
+        } else {
+            base_bottom.max(content_top)
+        };
+        if !section.collapsed {
+            let local_tiles: Vec<Tile> = tile_indices
+                .iter()
+                .filter_map(|index| board.tiles.get(*index).cloned())
+                .collect();
+            for mut placement in pack_with_gap(&local_tiles, columns, tile_gap) {
+                let Some(global_index) = tile_indices.get(placement.tile_index).copied() else {
+                    continue;
+                };
+                placement.tile_index = global_index;
+                placement.rect.x += header_rect.x;
+                placement.rect.y += content_top;
+                content_bottom = content_bottom.max(placement.rect.y + placement.rect.height);
+                placements.push(placement);
+            }
+        }
+        groups.push(GroupBand {
+            group_id: section.id.clone(),
+            title: section.title.clone(),
+            collapsed: section.collapsed,
+            header_rect,
+            content_top,
+            content_bottom,
+            tile_indices,
+        });
+    }
+
+    let content_height = groups
+        .iter()
+        .map(|g| {
+            if g.collapsed {
+                g.header_rect.y + g.header_rect.height
+            } else {
+                g.content_bottom.max(g.content_top)
+            }
+        })
+        .fold(base.content_height, f32::max);
+    GroupedLayout {
+        columns,
+        group_columns: base.group_columns,
+        group_width: base.group_width,
+        groups,
+        placements,
+        content_height,
+        expanded_folder: None,
+    }
+}
+
 /// Mutate `layout` in place to expand `folder_id` directly beneath its tile,
 /// pushing down lower tiles and lower groups in the same waterfall column while
 /// leaving other waterfall columns untouched.
@@ -1242,7 +1373,12 @@ pub fn resolve_free_drag_target_with_options(
     column_groups.sort_by(|a, b| a.header_rect.y.total_cmp(&b.header_rect.y));
     let mut picked = column_groups[column_groups.len() - 1];
     for pair in column_groups.windows(2) {
-        if local_pointer_y < pair[1].header_rect.y - GROUP_BOTTOM_GAP_DIP * 0.5 {
+        let upper_bottom = if pair[0].collapsed {
+            pair[0].header_rect.y + pair[0].header_rect.height
+        } else {
+            pair[0].content_bottom.max(pair[0].content_top)
+        };
+        if local_pointer_y < upper_bottom + GROUP_BOTTOM_GAP_DIP * 0.35 {
             picked = pair[0];
             break;
         }
@@ -1275,16 +1411,29 @@ pub fn resolve_free_drag_target_with_options(
             grid_slot: None,
         });
     }
-    let stride = GRID_UNIT_DIP + tile_gap_dip.clamp(0.0, 16.0);
-    let (raw_col_span, _) = source_tile.size.footprint();
+    let tile_gap = tile_gap_dip.clamp(0.0, 16.0);
+    let stride = GRID_UNIT_DIP + tile_gap;
+    let (raw_col_span, raw_row_span) = source_tile.size.footprint();
     let col_span = raw_col_span.min(layout.columns).max(1);
+    let row_span = raw_row_span.max(1);
     let max_col = layout.columns.saturating_sub(col_span);
+    let existing_rows = (((picked.content_bottom - picked.content_top + tile_gap).max(stride)
+        / stride)
+        .ceil() as u16)
+        .max(row_span);
+    let max_row = if is_bottom_group {
+        existing_rows.saturating_add(2).min(200)
+    } else {
+        // Strictly clamp non-bottom stacked groups so dragging inside an upper
+        // group never expands it downward into the group directly beneath it.
+        existing_rows.saturating_sub(row_span)
+    };
     let snap_col = ((tile_origin_x_dip - picked.header_rect.x) / stride)
         .round()
         .clamp(0.0, f32::from(max_col)) as u16;
     let snap_row = ((local_origin_y - picked.content_top) / stride)
         .round()
-        .clamp(0.0, 200.0) as u16;
+        .clamp(0.0, f32::from(max_row)) as u16;
     Some(DragTarget {
         group_id: picked.group_id.clone(),
         target_index: None,
@@ -3029,5 +3178,107 @@ mod tests {
         )
         .expect("far right edge");
         assert!(right_edge_far.is_new_group());
+    }
+
+    #[test]
+    fn vertical_drag_between_stacked_groups_never_expands_upper_or_moves_other_groups() {
+        let mut board = TileBoard {
+            schema_version: 2,
+            groups: vec![
+                TileGroup {
+                    id: "upper".to_owned(),
+                    title: "Upper".to_owned(),
+                    collapsed: false,
+                },
+                TileGroup {
+                    id: "col1".to_owned(),
+                    title: "Col1".to_owned(),
+                    collapsed: false,
+                },
+                TileGroup {
+                    id: "lower".to_owned(),
+                    title: "Lower".to_owned(),
+                    collapsed: false,
+                },
+            ],
+            tiles: vec![],
+        };
+        let make = |id: &str, group: &str, col: u16, row: u16| Tile {
+            id: id.to_owned(),
+            kind: TileSourceKind::File,
+            target: format!(r"C:\{id}.txt"),
+            size: TileSize::Small,
+            group: group.to_owned(),
+            grid_col: Some(col),
+            grid_row: Some(row),
+            ..Tile::default()
+        };
+        // Upper (1 row) in Col 0, Col1 (3 rows) in Col 1 -> Lower stacks under Upper in Col 0.
+        board.tiles.push(make("u0", "upper", 0, 0));
+        board.tiles.push(make("u1", "upper", 1, 0));
+        board.tiles.push(make("c0", "col1", 0, 0));
+        board.tiles.push(make("c1", "col1", 0, 3));
+        board.tiles.push(make("l0", "lower", 0, 0));
+
+        let group_w = grid_width_dip_with_gap(6, 4.0);
+        let canvas_w = group_w * 2.0 + 28.0 + 20.0;
+        let base = pack_grouped_with_metrics(&board, 6, canvas_w, 4.0, 28.0);
+        let upper = base.groups.iter().find(|g| g.group_id == "upper").unwrap();
+        let lower = base.groups.iter().find(|g| g.group_id == "lower").unwrap();
+        assert!((upper.header_rect.x - lower.header_rect.x).abs() < 1.0);
+        assert!(upper.content_bottom < lower.header_rect.y);
+
+        // 1. Inside upper: snap_row is strictly clamped to 0 (cannot push lower down).
+        let in_upper = resolve_free_drag_target(
+            &board,
+            &base,
+            0,
+            upper.header_rect.x + 12.0,
+            upper.content_bottom - 2.0,
+            upper.header_rect.x + 12.0,
+            upper.content_bottom + 80.0,
+            0.0,
+            4.0,
+        )
+        .expect("in upper target");
+        assert_eq!(in_upper.group_id, "upper");
+        assert_eq!(in_upper.grid_slot, Some((0, 0)));
+
+        // 2. Just below upper.content_bottom switches cleanly to lower (no new group).
+        let to_lower = resolve_free_drag_target(
+            &board,
+            &base,
+            0,
+            lower.header_rect.x + 12.0,
+            upper.content_bottom + GROUP_BOTTOM_GAP_DIP * 0.5,
+            lower.header_rect.x + 12.0,
+            lower.content_top,
+            0.0,
+            4.0,
+        )
+        .expect("to lower target");
+        assert!(!to_lower.is_new_group());
+        assert_eq!(to_lower.group_id, "lower");
+
+        // 3. Preserved-band layout keeps EVERY existing group header frozen during drag preview.
+        let mut preview = board.clone();
+        assert!(apply_drag_target_in_grid_with_avoidance(
+            &mut preview,
+            0,
+            &to_lower,
+            6,
+            4.0,
+            true
+        ));
+        let frozen = pack_grouped_preserving_bands(&preview, &base, 4.0);
+        for orig in &base.groups {
+            let after = frozen
+                .groups
+                .iter()
+                .find(|g| g.group_id == orig.group_id)
+                .unwrap();
+            assert_eq!(after.header_rect.x, orig.header_rect.x);
+            assert_eq!(after.header_rect.y, orig.header_rect.y);
+        }
     }
 }

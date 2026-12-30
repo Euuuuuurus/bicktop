@@ -23,6 +23,9 @@ pub(super) fn draw_controls(
     hovered: Option<SettingsControlId>,
     pressed: Option<SettingsControlId>,
     editing_slider: Option<(SettingsControlId, &str)>,
+    presets: &[bicktop_core::ConfigPreset],
+    preset_name_draft: &str,
+    preset_name_focused: bool,
 ) {
     match layout.page {
         SettingsPage::ModeAndSummon => draw_mode_and_summon(
@@ -70,9 +73,18 @@ pub(super) fn draw_controls(
         SettingsPage::ListView => {
             draw_list(draw, text, layout, settings, accent_rgb, hovered, pressed)
         }
-        SettingsPage::ConfigAndSync => {
-            draw_config_and_sync(draw, text, layout, settings, accent_rgb, hovered, pressed)
-        }
+        SettingsPage::ConfigAndSync => draw_config_and_sync(
+            draw,
+            text,
+            layout,
+            settings,
+            accent_rgb,
+            hovered,
+            pressed,
+            presets,
+            preset_name_draft,
+            preset_name_focused,
+        ),
         SettingsPage::TaskbarHost => {
             draw_taskbar_host(draw, text, layout, settings, accent_rgb, hovered, pressed)
         }
