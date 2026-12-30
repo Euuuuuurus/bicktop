@@ -708,6 +708,7 @@ impl Settings {
                 self.tile_glass_tint_opacity = 1.0;
             }
             BackgroundEffect::Acrylic => {
+                self.start_animation = StartAnimation::Slide;
                 self.panel_radius_dip = 0.0;
                 self.tile_corner_radius_dip = 0.0;
                 self.tile_liquid_glass = false;
@@ -1669,6 +1670,7 @@ mod tests {
         let mut liquid = Settings::default();
         liquid.apply_material_preset(BackgroundEffect::Liquid);
         assert_eq!(liquid.background_effect, BackgroundEffect::Liquid);
+        assert_eq!(liquid.start_animation, StartAnimation::Spring);
         assert_eq!(liquid.panel_radius_dip, 0.0);
         assert_eq!(liquid.tile_corner_radius_dip, 8.0);
         assert!(liquid.tile_liquid_glass);
@@ -1678,6 +1680,7 @@ mod tests {
         let mut acrylic = Settings::default();
         acrylic.apply_material_preset(BackgroundEffect::Acrylic);
         assert_eq!(acrylic.background_effect, BackgroundEffect::Acrylic);
+        assert_eq!(acrylic.start_animation, StartAnimation::Slide);
         assert_eq!(acrylic.panel_radius_dip, 0.0);
         assert_eq!(acrylic.tile_corner_radius_dip, 0.0);
         assert!(!acrylic.tile_liquid_glass);
