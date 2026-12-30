@@ -103,6 +103,11 @@ pub(super) fn build_about(builder: &mut LayoutBuilder) {
         Some("后台静默检查 GitHub 最新版本，不阻塞启动"),
     );
     builder.switch_row(
+        SettingsControlId::ShowChangelogAfterUpdateSwitch,
+        "更新后自动弹出更新窗口",
+        Some("每次版本升级后自动弹出更新日志窗口；关闭后不再自动弹出"),
+    );
+    builder.switch_row(
         SettingsControlId::ShowTutorialAfterUpdateSwitch,
         "更新后自动弹出手势教程",
         Some("关闭后每次更新仅弹出更新日志，不再重复弹出操作教程"),

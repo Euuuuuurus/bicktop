@@ -43,8 +43,8 @@ use super::tile_color_dialog::blit_bgra;
 
 const CLASS_NAME: PCWSTR = w!("Bicktop.UpdateDialog");
 const WIDTH_DIP: f32 = 620.0;
-const HEIGHT_DIP: f32 = 640.0;
-const FOOTER_Y: f32 = 582.0;
+const HEIGHT_DIP: f32 = 656.0;
+const FOOTER_Y: f32 = 594.0;
 
 const TIMER_DEMO_ANIM: usize = 1;
 const DEMO_FRAME_MS: u32 = 33;
@@ -54,7 +54,11 @@ const WM_DL_DONE: u32 = WM_APP + 202;
 // Layout rectangles (in DIP)
 const TAB_CHANGELOG: (f32, f32, f32, f32) = (28.0, 92.0, 118.0, 32.0);
 const TAB_TUTORIAL: (f32, f32, f32, f32) = (154.0, 92.0, 118.0, 32.0);
-const CHECK_NO_TUTORIAL: (f32, f32, f32, f32) = (28.0, FOOTER_Y + 4.0, 232.0, 28.0);
+const CHECK_NO_CHANGELOG: (f32, f32, f32, f32) = (28.0, 574.0, 272.0, 24.0);
+const CHECK_NO_TUTORIAL: (f32, f32, f32, f32) = (28.0, 602.0, 272.0, 24.0);
+const BTN_LATER: (f32, f32, f32, f32) = (28.0, FOOTER_Y, 84.0, 34.0);
+const CHECK_AVAIL_POPUP: (f32, f32, f32, f32) = (124.0, FOOTER_Y + 4.0, 192.0, 26.0);
+const CHECK_UPTODATE_POPUP: (f32, f32, f32, f32) = (28.0, FOOTER_Y + 4.0, 260.0, 26.0);
 const BTN_SECONDARY: (f32, f32, f32, f32) = (324.0, FOOTER_Y, 134.0, 34.0);
 const BTN_PRIMARY: (f32, f32, f32, f32) = (468.0, FOOTER_Y, 124.0, 34.0);
 const BTN_CENTER_SINGLE: (f32, f32, f32, f32) = (468.0, FOOTER_Y, 124.0, 34.0);
@@ -490,6 +494,12 @@ fn handle_click(state: &mut State, x: f32, y: f32) {
         0 => {
             let page = mode_tag.1;
             let allow_tab = mode_tag.2;
+            if hit(CHECK_NO_CHANGELOG, x, y) {
+                state.settings.show_changelog_after_update =
+                    !state.settings.show_changelog_after_update;
+                save_settings_and_notify(state);
+                return;
+            }
             if hit(CHECK_NO_TUTORIAL, x, y) {
                 state.settings.show_tutorial_after_update =
                     !state.settings.show_tutorial_after_update;
@@ -559,14 +569,22 @@ fn handle_click(state: &mut State, x: f32, y: f32) {
                 if let Some(r) = release {
                     start_download(state, &r);
                 }
-            } else if hit(CHECK_NO_TUTORIAL, x, y) && !state.dl.active {
+            } else if hit(BTN_LATER, x, y) && !state.dl.active {
                 unsafe {
                     let _ = DestroyWindow(state.hwnd);
                 }
+            } else if hit(CHECK_AVAIL_POPUP, x, y) && !state.dl.active {
+                state.settings.show_changelog_after_update =
+                    !state.settings.show_changelog_after_update;
+                save_settings_and_notify(state);
             }
         }
         2 => {
-            if hit(BTN_SECONDARY, x, y) {
+            if hit(CHECK_UPTODATE_POPUP, x, y) {
+                state.settings.show_changelog_after_update =
+                    !state.settings.show_changelog_after_update;
+                save_settings_and_notify(state);
+            } else if hit(BTN_SECONDARY, x, y) {
                 state.mode = Mode::WhatsNew {
                     page: 0,
                     notes: load_changelog_for_current_version(),
@@ -680,6 +698,55 @@ fn paint(state: &mut State) -> Result<(), String> {
                 r.3 * s,
             );
         };
+    let draw_checkbox = |r: (f32, f32, f32, f32), checked: bool, label: &str| {
+        let cb_y = r.1 + ((r.3 - 17.0) * 0.5).max(0.0);
+        let cb = (r.0, cb_y, 17.0, 17.0);
+        draw_round(
+            cb,
+            3.0,
+            if checked {
+                accent
+            } else {
+                rgba(38, 42, 50, 1.0)
+            },
+            Some(if checked {
+                accent
+            } else {
+                rgba(255, 255, 255, 0.35)
+            }),
+        );
+        if checked {
+            unsafe {
+                brush.SetColor(&rgba(255, 255, 255, 1.0));
+                target.DrawLine(
+                    Vector2::new((cb.0 + 3.8) * s, (cb.1 + 8.6) * s),
+                    Vector2::new((cb.0 + 7.2) * s, (cb.1 + 12.2) * s),
+                    &brush,
+                    (1.8 * s).max(1.0),
+                    None,
+                );
+                target.DrawLine(
+                    Vector2::new((cb.0 + 7.2) * s, (cb.1 + 12.2) * s),
+                    Vector2::new((cb.0 + 13.4) * s, (cb.1 + 5.0) * s),
+                    &brush,
+                    (1.8 * s).max(1.0),
+                    None,
+                );
+            }
+        }
+        let lbl_style = TextStyle::ui(12.2 * s, WEIGHT_NORMAL, rgba(255, 255, 255, 0.80))
+            .valign(VAlign::Center);
+        let _ = text.draw(
+            target,
+            &brush,
+            label,
+            &lbl_style,
+            (cb.0 + 25.0) * s,
+            r.1 * s,
+            (r.2 - 25.0).max(40.0) * s,
+            r.3 * s,
+        );
+    };
 
     match &state.mode {
         Mode::WhatsNew {
@@ -733,7 +800,7 @@ fn paint(state: &mut State) -> Result<(), String> {
                 } else {
                     102.0
                 };
-                let box_h = FOOTER_Y - box_top - 22.0;
+                let box_h = CHECK_NO_CHANGELOG.1 - box_top - 16.0;
                 draw_round(
                     (28.0, box_top, 564.0, box_h),
                     8.0,
@@ -854,53 +921,16 @@ fn paint(state: &mut State) -> Result<(), String> {
                 );
             }
 
-            // Checkbox: "更新后不再自动弹出教程"
-            let checked = !state.settings.show_tutorial_after_update;
-            let cb = (CHECK_NO_TUTORIAL.0, CHECK_NO_TUTORIAL.1 + 5.0, 17.0, 17.0);
-            draw_round(
-                cb,
-                3.0,
-                if checked {
-                    accent
-                } else {
-                    rgba(38, 42, 50, 1.0)
-                },
-                Some(if checked {
-                    accent
-                } else {
-                    rgba(255, 255, 255, 0.35)
-                }),
+            // Checkboxes controlling post-update automatic popups
+            draw_checkbox(
+                CHECK_NO_CHANGELOG,
+                !state.settings.show_changelog_after_update,
+                "更新后不再自动弹出更新窗口",
             );
-            if checked {
-                unsafe {
-                    brush.SetColor(&rgba(255, 255, 255, 1.0));
-                    target.DrawLine(
-                        Vector2::new((cb.0 + 3.8) * s, (cb.1 + 8.6) * s),
-                        Vector2::new((cb.0 + 7.2) * s, (cb.1 + 12.2) * s),
-                        &brush,
-                        (1.8 * s).max(1.0),
-                        None,
-                    );
-                    target.DrawLine(
-                        Vector2::new((cb.0 + 7.2) * s, (cb.1 + 12.2) * s),
-                        Vector2::new((cb.0 + 13.4) * s, (cb.1 + 5.0) * s),
-                        &brush,
-                        (1.8 * s).max(1.0),
-                        None,
-                    );
-                }
-            }
-            let lbl_style = TextStyle::ui(12.2 * s, WEIGHT_NORMAL, rgba(255, 255, 255, 0.80))
-                .valign(VAlign::Center);
-            let _ = text.draw(
-                target,
-                &brush,
+            draw_checkbox(
+                CHECK_NO_TUTORIAL,
+                !state.settings.show_tutorial_after_update,
                 "更新后不再自动弹出教程",
-                &lbl_style,
-                (cb.0 + 25.0) * s,
-                CHECK_NO_TUTORIAL.1 * s,
-                210.0 * s,
-                CHECK_NO_TUTORIAL.3 * s,
             );
         }
         Mode::UpdateCheck(UpdateCheckOutcome::Available(release)) => {
@@ -992,17 +1022,22 @@ fn paint(state: &mut State) -> Result<(), String> {
 
             if !state.dl.active {
                 draw_round(
-                    (28.0, FOOTER_Y, 84.0, 34.0),
+                    BTN_LATER,
                     4.0,
                     rgba(38, 42, 49, 1.0),
                     Some(rgba(255, 255, 255, 0.14)),
                 );
                 draw_center(
                     "稍后提醒",
-                    (28.0, FOOTER_Y, 84.0, 34.0),
+                    BTN_LATER,
                     12.5,
                     WEIGHT_NORMAL,
                     rgba(255, 255, 255, 0.80),
+                );
+                draw_checkbox(
+                    CHECK_AVAIL_POPUP,
+                    state.settings.show_changelog_after_update,
+                    "更新后弹出更新窗口",
                 );
             }
             draw_round(
@@ -1087,6 +1122,11 @@ fn paint(state: &mut State) -> Result<(), String> {
                 12.5,
                 WEIGHT_NORMAL,
                 rgba(255, 255, 255, 0.68),
+            );
+            draw_checkbox(
+                CHECK_UPTODATE_POPUP,
+                state.settings.show_changelog_after_update,
+                "更新后自动弹出更新窗口",
             );
             draw_round(
                 BTN_SECONDARY,

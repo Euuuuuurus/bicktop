@@ -105,12 +105,16 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
 }
 
 #[must_use]
-pub fn should_show_post_update_whats_new(settings: &bicktop_core::Settings) -> bool {
-    if !settings.onboarding_completed {
-        return false;
-    }
+pub fn has_unseen_update_version(settings: &bicktop_core::Settings) -> bool {
     let seen = settings.last_seen_version.trim();
     seen.is_empty() || is_newer_version(CURRENT_VERSION, seen)
+}
+
+#[must_use]
+pub fn should_show_post_update_whats_new(settings: &bicktop_core::Settings) -> bool {
+    settings.onboarding_completed
+        && settings.show_changelog_after_update
+        && has_unseen_update_version(settings)
 }
 
 fn pending_changelog_path() -> PathBuf {
@@ -625,6 +629,10 @@ mod tests {
         s.last_seen_version = "3.1.0".to_owned();
         assert!(should_show_post_update_whats_new(&s));
 
+        s.show_changelog_after_update = false;
+        assert!(!should_show_post_update_whats_new(&s));
+
+        s.show_changelog_after_update = true;
         s.last_seen_version = CURRENT_VERSION.to_owned();
         assert!(!should_show_post_update_whats_new(&s));
     }

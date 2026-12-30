@@ -136,6 +136,14 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             initial.store.clone(),
             false,
         );
+    } else if !cfg!(test)
+        && initial.settings.onboarding_completed
+        && !initial.settings.show_changelog_after_update
+        && crate::updater::has_unseen_update_version(&initial.settings)
+    {
+        initial.settings.last_seen_version = crate::updater::CURRENT_VERSION.to_owned();
+        crate::updater::clear_pending_changelog();
+        let _ = initial.store.save(&initial.settings);
     }
 
     match RegisteredDropTarget::register(hwnd, Arc::clone(&initial.drop_region)) {

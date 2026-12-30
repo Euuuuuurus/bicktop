@@ -477,6 +477,11 @@ impl SettingsWindowState {
                 self.settings.auto_check_updates = !self.settings.auto_check_updates;
                 self.save_and_notify();
             }
+            SettingsControlId::ShowChangelogAfterUpdateSwitch => {
+                self.settings.show_changelog_after_update =
+                    !self.settings.show_changelog_after_update;
+                self.save_and_notify();
+            }
             SettingsControlId::ShowTutorialAfterUpdateSwitch => {
                 self.settings.show_tutorial_after_update =
                     !self.settings.show_tutorial_after_update;

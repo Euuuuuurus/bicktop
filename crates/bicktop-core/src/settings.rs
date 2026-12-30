@@ -100,6 +100,7 @@ pub const ICON_SCALE_LIMITS: (f32, f32) = (0.50, 2.00);
 pub const DEFAULT_TASKBAR_START_BUTTON_ENABLED: bool = false;
 pub const DEFAULT_TASKBAR_START_CUSTOM_COLOR: &str = "#0078D4";
 pub const DEFAULT_AUTO_CHECK_UPDATES: bool = true;
+pub const DEFAULT_SHOW_CHANGELOG_AFTER_UPDATE: bool = true;
 pub const DEFAULT_SHOW_TUTORIAL_AFTER_UPDATE: bool = true;
 
 /// Entrance animation style for grid tiles.
@@ -400,6 +401,8 @@ pub struct Settings {
     pub onboarding_completed: bool,
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    #[serde(default = "default_show_changelog_after_update")]
+    pub show_changelog_after_update: bool,
     #[serde(default = "default_show_tutorial_after_update")]
     pub show_tutorial_after_update: bool,
     #[serde(default)]
@@ -493,6 +496,7 @@ impl Default for Settings {
             icon_scale: DEFAULT_ICON_SCALE,
             onboarding_completed: false,
             auto_check_updates: DEFAULT_AUTO_CHECK_UPDATES,
+            show_changelog_after_update: DEFAULT_SHOW_CHANGELOG_AFTER_UPDATE,
             show_tutorial_after_update: DEFAULT_SHOW_TUTORIAL_AFTER_UPDATE,
             last_seen_version: String::new(),
             taskbar_start_button_enabled: DEFAULT_TASKBAR_START_BUTTON_ENABLED,
@@ -736,6 +740,7 @@ impl Settings {
         let keep_onboarding = self.onboarding_completed;
         let keep_last_seen = self.last_seen_version.clone();
         let keep_auto_update = self.auto_check_updates;
+        let keep_show_changelog = self.show_changelog_after_update;
         let keep_show_tutorial = self.show_tutorial_after_update;
         let keep_startup = self.launch_on_startup;
         let keep_ctx_scope = self.context_menu_scope;
@@ -751,6 +756,7 @@ impl Settings {
         self.onboarding_completed = keep_onboarding;
         self.last_seen_version = keep_last_seen;
         self.auto_check_updates = keep_auto_update;
+        self.show_changelog_after_update = keep_show_changelog;
         self.show_tutorial_after_update = keep_show_tutorial;
         self.launch_on_startup = keep_startup;
         self.context_menu_scope = keep_ctx_scope;
@@ -829,6 +835,10 @@ fn default_tile_glass_tint_opacity() -> f32 {
 
 fn default_auto_check_updates() -> bool {
     DEFAULT_AUTO_CHECK_UPDATES
+}
+
+fn default_show_changelog_after_update() -> bool {
+    DEFAULT_SHOW_CHANGELOG_AFTER_UPDATE
 }
 
 fn default_show_tutorial_after_update() -> bool {
@@ -1235,6 +1245,11 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> LoadOutcome {
         bool
     );
     field!(
+        "show_changelog_after_update",
+        outcome.settings.show_changelog_after_update,
+        bool
+    );
+    field!(
         "show_tutorial_after_update",
         outcome.settings.show_tutorial_after_update,
         bool
@@ -1620,6 +1635,7 @@ mod tests {
     fn update_preferences_round_trip_and_default_safely() {
         let minimal = parse_settings_bytes(br#"{}"#);
         assert!(minimal.settings.auto_check_updates);
+        assert!(minimal.settings.show_changelog_after_update);
         assert!(minimal.settings.show_tutorial_after_update);
         assert!(minimal.settings.last_seen_version.is_empty());
 
@@ -1634,6 +1650,7 @@ mod tests {
         let store = SettingsStore::new(root.join("settings.json"));
         let settings = Settings {
             auto_check_updates: false,
+            show_changelog_after_update: false,
             show_tutorial_after_update: false,
             last_seen_version: "3.2.0".to_owned(),
             ..Settings::default()
@@ -1641,6 +1658,7 @@ mod tests {
         store.save(&settings).unwrap();
         let loaded = store.load().unwrap();
         assert!(!loaded.settings.auto_check_updates);
+        assert!(!loaded.settings.show_changelog_after_update);
         assert!(!loaded.settings.show_tutorial_after_update);
         assert_eq!(loaded.settings.last_seen_version, "3.2.0");
         assert!(loaded.field_errors.is_empty());

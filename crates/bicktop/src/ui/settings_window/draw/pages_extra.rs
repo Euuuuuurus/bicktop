@@ -585,6 +585,15 @@ pub(super) fn draw_about(
     switch_ctrl(
         draw,
         layout,
+        SettingsControlId::ShowChangelogAfterUpdateSwitch,
+        settings.show_changelog_after_update,
+        hovered,
+        pressed,
+        accent_rgb,
+    );
+    switch_ctrl(
+        draw,
+        layout,
         SettingsControlId::ShowTutorialAfterUpdateSwitch,
         settings.show_tutorial_after_update,
         hovered,

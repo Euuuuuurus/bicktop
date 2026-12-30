@@ -163,6 +163,7 @@ pub enum SettingsControlId {
     StartAnimation(StartAnimation),
     PreviewAnimation,
     AutoCheckUpdatesSwitch,
+    ShowChangelogAfterUpdateSwitch,
     ShowTutorialAfterUpdateSwitch,
     CheckForUpdates,
     OpenChangelog,

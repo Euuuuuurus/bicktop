@@ -191,8 +191,8 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::About,
     },
     SettingsSearchItem {
-        title: "更新日志与更新后自动弹出教程",
-        keywords: "changelog whats new tutorial 更新日志 教程 弹出",
+        title: "更新后自动弹出更新窗口、更新日志与教程",
+        keywords: "changelog whats new tutorial popup 更新窗口 更新日志 教程 弹出",
         page: SettingsPage::About,
     },
 ];
