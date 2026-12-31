@@ -179,12 +179,39 @@ pub struct Frame {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FlowWaveMotion {
+    pub(crate) active: bool,
+    pub(crate) front_u: f32,
+    pub(crate) crest_u: f32,
+    pub(crate) crest_sigma: f32,
+    pub(crate) crest_amp: f32,
+    pub(crate) mean_g: f32,
+    pub(crate) meniscus_amp: f32,
+    pub(crate) phase: f32,
+}
+
+impl FlowWaveMotion {
+    pub(crate) const INACTIVE: Self = Self {
+        active: false,
+        front_u: 1.0,
+        crest_u: 0.5,
+        crest_sigma: 0.15,
+        crest_amp: 0.0,
+        mean_g: 0.0,
+        meniscus_amp: 0.0,
+        phase: 0.0,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BackdropMotion {
     pub(crate) offset_y: f32,
     pub(crate) scale_x: f32,
     pub(crate) scale_y: f32,
     pub(crate) opacity: f32,
     pub(crate) optical_boost: f32,
+    pub(crate) pivot_y: f32,
+    pub(crate) flow: FlowWaveMotion,
 }
 
 impl BackdropMotion {
@@ -194,6 +221,8 @@ impl BackdropMotion {
         scale_y: 1.0,
         opacity: 1.0,
         optical_boost: 0.0,
+        pivot_y: 0.5,
+        flow: FlowWaveMotion::INACTIVE,
     };
 }
 

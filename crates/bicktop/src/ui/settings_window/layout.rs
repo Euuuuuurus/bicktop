@@ -476,7 +476,7 @@ fn compute_layout(
             SettingsPage::ModeAndSummon => general::build_mode_and_summon(&mut builder, settings),
             SettingsPage::Theme => pages::build_theme(&mut builder, settings),
             SettingsPage::TilesAndLayout => pages::build_tiles(&mut builder, settings),
-            SettingsPage::Motion => general::build_motion(&mut builder),
+            SettingsPage::Motion => general::build_motion(&mut builder, settings),
             SettingsPage::ListView => pages::build_list(&mut builder),
             SettingsPage::ConfigAndSync => pages::build_config_and_sync(&mut builder, presets),
             SettingsPage::TaskbarHost => pages::build_taskbar_host(&mut builder, settings),

@@ -27,6 +27,7 @@ pub(crate) struct RenderResources {
     pub(super) hover_layer: ID2D1Layer,
     pub(super) start_layer: ID2D1Layer,
     pub(super) window_mask_layer: ID2D1Layer,
+    pub(super) flow_mask_layer: ID2D1Layer,
     pub(super) window_mask_geom: RefCell<Option<(u32, u32, u32, ID2D1RoundedRectangleGeometry)>>,
     pub(super) icon_bitmaps: RefCell<HashMap<u64, ID2D1Bitmap>>,
     pub(super) glass_panel_overlay: RefCell<Option<(GlassOverlayKey, ID2D1Bitmap)>>,
@@ -81,6 +82,8 @@ impl RenderResources {
             .map_err(|error| format!("创建开始模式动画图层失败：{error}"))?;
         let window_mask_layer = unsafe { target.CreateLayer(None) }
             .map_err(|error| format!("创建窗口圆角遮罩图层失败：{error}"))?;
+        let flow_mask_layer = unsafe { target.CreateLayer(None) }
+            .map_err(|error| format!("创建流入动画遮罩图层失败：{error}"))?;
         Ok(Self {
             factory,
             solid,
@@ -89,6 +92,7 @@ impl RenderResources {
             hover_layer,
             start_layer,
             window_mask_layer,
+            flow_mask_layer,
             window_mask_geom: RefCell::new(None),
             icon_bitmaps: RefCell::new(HashMap::new()),
             glass_panel_overlay: RefCell::new(None),

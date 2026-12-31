@@ -517,6 +517,12 @@ impl SettingsWindowState {
                 self.save_and_notify();
             }
             SettingsControlId::StartAnimation(animation) => {
+                if animation.is_liquid_only()
+                    && self.settings.background_effect != BackgroundEffect::Liquid
+                {
+                    self.set_title("Bicktop 设置 · 「流入」动画仅适用于液态玻璃材质");
+                    return;
+                }
                 self.settings.start_animation = animation;
                 self.save_and_notify();
             }

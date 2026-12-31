@@ -131,8 +131,8 @@ pub const SETTINGS_SEARCH_CATALOG: &[SettingsSearchItem] = &[
         page: SettingsPage::Motion,
     },
     SettingsSearchItem {
-        title: "开始菜单动画与预览（含弹性滑入）",
-        keywords: "start animation slide fade scale spring elastic 滑入 淡入 缩放 弹性 弹性滑入 预览",
+        title: "开始菜单动画与预览（含弹性滑入 / 流入）",
+        keywords: "start animation slide fade scale spring elastic flow wave 滑入 淡入 缩放 弹性 弹性滑入 流入 波浪 液态 预览",
         page: SettingsPage::Motion,
     },
     SettingsSearchItem {

@@ -50,7 +50,7 @@ pub(super) fn build_mode_and_summon(builder: &mut LayoutBuilder, settings: &Sett
     builder.end_group();
 }
 
-pub(super) fn build_motion(builder: &mut LayoutBuilder) {
+pub(super) fn build_motion(builder: &mut LayoutBuilder, settings: &Settings) {
     builder.section("动效偏好");
     builder.switch_row(
         SettingsControlId::ReduceMotionSwitch,
@@ -84,6 +84,9 @@ pub(super) fn build_motion(builder: &mut LayoutBuilder) {
             SettingsControlId::StartAnimation(animation),
             animation.label(),
         );
+    }
+    if settings.background_effect != BackgroundEffect::Liquid {
+        builder.body("提示：「流入」仅适用于液态玻璃材质，切换到液态玻璃后即可启用");
     }
     builder.sub_gap();
     builder.right_button(SettingsControlId::PreviewAnimation, "预览动画");

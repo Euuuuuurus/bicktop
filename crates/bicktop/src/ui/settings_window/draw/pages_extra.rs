@@ -202,17 +202,22 @@ pub(super) fn draw_motion(
         draw.text(text, &summary, rect, 12.5, WEIGHT_NORMAL, white(0.68));
     }
     for animation in bicktop_core::StartAnimation::ALL {
-        choice(
-            draw,
-            text,
-            layout,
-            settings.start_animation == animation,
-            SettingsControlId::StartAnimation(animation),
-            animation.label(),
-            hovered,
-            pressed,
-            accent_rgb,
-        );
+        let enabled = !animation.is_liquid_only()
+            || settings.background_effect == bicktop_core::BackgroundEffect::Liquid;
+        let id = SettingsControlId::StartAnimation(animation);
+        if let Some(rect) = layout.control(id) {
+            draw_choice_row(
+                draw,
+                text,
+                rect,
+                animation.label(),
+                enabled && settings.start_animation == animation,
+                hovered == Some(id),
+                pressed == Some(id),
+                accent_rgb,
+                enabled,
+            );
+        }
     }
     button_ctrl(
         draw,

@@ -245,7 +245,7 @@ impl LiveLiquidGlassRenderer {
             tile_optical2: [
                 material.tile_glare_intensity.max(0.0),
                 material.tile_tint_opacity.clamp(0.0, 1.0),
-                0.0,
+                motion.pivot_y,
                 0.0,
             ],
             motion_info: [
@@ -260,6 +260,26 @@ impl LiveLiquidGlassRenderer {
             drag_params: material.drag_glass.map_or([0.0; 4], |d| {
                 [d.radius_px, d.tension_mode, d.smooth_k_px, d.merge_active]
             }),
+            flow_params: if motion.flow.active {
+                [
+                    1.0,
+                    motion.flow.front_u,
+                    motion.flow.crest_u,
+                    motion.flow.crest_sigma,
+                ]
+            } else {
+                [0.0; 4]
+            },
+            flow_wave: if motion.flow.active {
+                [
+                    motion.flow.crest_amp,
+                    motion.flow.mean_g,
+                    motion.flow.meniscus_amp,
+                    motion.flow.phase,
+                ]
+            } else {
+                [0.0; 4]
+            },
         };
         write_cbuf(&self.context, &self.cb_params, &params)?;
 

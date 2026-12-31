@@ -389,6 +389,7 @@ impl Presenter {
                 motion.scale_x,
                 motion.scale_y,
                 motion.opacity,
+                motion.pivot_y,
             );
         }
     }
@@ -414,6 +415,7 @@ impl Presenter {
                 motion.scale_x,
                 motion.scale_y,
                 motion.opacity,
+                motion.pivot_y,
             );
             true
         } else {
@@ -487,6 +489,7 @@ impl Presenter {
                 motion.scale_x,
                 motion.scale_y,
                 motion.opacity,
+                motion.pivot_y,
             );
         }
         let hr = unsafe { swap_chain.Present(sync_interval.min(4), DXGI_PRESENT(0)) };
@@ -519,6 +522,7 @@ impl Presenter {
                 motion.scale_x,
                 motion.scale_y,
                 motion.opacity,
+                motion.pivot_y,
             );
         }
 

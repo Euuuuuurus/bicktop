@@ -67,15 +67,17 @@ pub enum StartAnimation {
     Fade,
     Scale,
     Spring,
+    Flow,
     None,
 }
 
 impl StartAnimation {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Slide,
         Self::Fade,
         Self::Scale,
         Self::Spring,
+        Self::Flow,
         Self::None,
     ];
 
@@ -86,7 +88,22 @@ impl StartAnimation {
             Self::Fade => "淡入",
             Self::Scale => "缩放",
             Self::Spring => "弹性滑入",
+            Self::Flow => "流入（液态玻璃专属）",
             Self::None => "无",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_liquid_only(self) -> bool {
+        matches!(self, Self::Flow)
+    }
+
+    #[must_use]
+    pub const fn effective_for(self, effect: crate::BackgroundEffect) -> Self {
+        if matches!(self, Self::Flow) && !matches!(effect, crate::BackgroundEffect::Liquid) {
+            Self::Slide
+        } else {
+            self
         }
     }
 }
@@ -187,6 +204,14 @@ mod tests {
         assert_eq!(clamp_start_size(9999.0, 9999.0), (3840.0, 2160.0));
         assert_eq!(StartHotkey::default().label(), "Ctrl+Alt+Space");
         assert_eq!(StartAnchor::ALL.len(), 2);
-        assert_eq!(StartAnimation::ALL.len(), 5);
+        assert_eq!(StartAnimation::ALL.len(), 6);
+        assert_eq!(
+            StartAnimation::Flow.effective_for(crate::BackgroundEffect::Liquid),
+            StartAnimation::Flow
+        );
+        assert_eq!(
+            StartAnimation::Flow.effective_for(crate::BackgroundEffect::Acrylic),
+            StartAnimation::Slide
+        );
     }
 }

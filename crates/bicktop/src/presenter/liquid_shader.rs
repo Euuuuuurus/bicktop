@@ -21,10 +21,12 @@ cbuffer GlassParams : register(b0) {
     float4 optical2;      // x = blurSigmaPx, y = glareIntensity, z = tileCount, w = unused
     float4 tintColor;     // rgb = tint color, a = panel tintOpacity
     float4 tileOptical1;  // x = tileBevelPx, y = tileRefraction, z = tileDispersion, w = tileBlurPx
-    float4 tileOptical2;  // x = tileGlare, y = tileTintOpacity, zw = unused
+    float4 tileOptical2;  // x = tileGlare, y = tileTintOpacity, z = pivotY, w = unused
     float4 motionInfo;    // x = offsetYPx, y = scaleX, z = scaleY, w = opticalBoost
     float4 dragBounds;    // xy = top-left px in panel, zw = size px (0 when inactive)
     float4 dragParams;    // x = cornerRadiusPx, y = tensionMode, z = smoothKPx, w = mergeActive
+    float4 flowParams;    // x = active, y = frontU, z = crestU, w = crestSigma
+    float4 flowWave;      // x = crestAmp, y = meanG, z = meniscusAmp, w = phase
 };
 
 cbuffer TileRects : register(b1) {
@@ -72,6 +74,27 @@ float sminPoly(float a, float b, float k) {
     float kk = max(k, 1e-4);
     float h = max(kk - abs(a - b), 0.0) / kk;
     return min(a, b) - h * h * kk * 0.25;
+}
+
+float smaxPoly(float a, float b, float k) {
+    return -sminPoly(-a, -b, k);
+}
+
+float evalFlowFrontY(float x, float2 pSize) {
+    float nx = (x / max(pSize.x, 1.0)) * 2.0 - 1.0;
+    float meniscusPx = flowWave.z * pSize.y * 0.042
+        * (cos(nx * 1.5707963) - 0.50 + 0.12 * sin(nx * 3.1415926 + flowWave.w * 6.0));
+    return (1.0 - flowParams.y) * pSize.y - meniscusPx;
+}
+
+float evalPanelSdf(float2 q, float2 pHalf, float2 pSize, float pRad, bool useSmooth) {
+    float dP = useSmooth ? smoothRectSdf(q, pHalf, pHalf, pRad) : roundedRectSdf(q, pHalf, pHalf, pRad);
+    if (flowParams.x > 0.5 && flowParams.y < 0.999) {
+        float frontY = evalFlowFrontY(q.x, pSize);
+        float frontCornerK = max(min(pSize.x, pSize.y) * 0.08 * flowWave.z, 1.0);
+        return smaxPoly(dP, frontY - q.y, frontCornerK);
+    }
+    return dP;
 }
 
 float evalRepelPair(
@@ -211,17 +234,49 @@ float4 ps_main(VSOut input) : SV_Target {
     float2 pSize = max(panelRect.zw, float2(1.0, 1.0));
     float2 pHalf = pSize * 0.5;
     float pRad = clamp(optical1.x, 0.0, min(pHalf.x, pHalf.y));
-    float d = roundedRectSdf(p, pHalf, pHalf, pRad);
+    bool flowActive = (flowParams.x > 0.5);
+    float flowFrontY = flowActive ? evalFlowFrontY(p.x, pSize) : -1e5;
+    float d = evalPanelSdf(p, pHalf, pSize, pRad, false);
     if (d >= 0.5) {
         return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    // Volume-conserving liquid wave thickness H(u) and analytic slope dH/du.
+    float flowThickness = 1.0;
+    float flowCrestG = 0.0;
+    float flowCrestAmp = 0.0;
+    float flowDHdu = 0.0;
+    float flowSlopeX = 0.0;
+    if (flowActive) {
+        float uY = saturate(1.0 - p.y / pSize.y);
+        float crestU = flowParams.z;
+        float sigma = max(flowParams.w, 0.06);
+        flowCrestAmp = saturate(flowWave.x);
+        float meanG = flowWave.y;
+        float z = (uY - crestU) / sigma;
+        flowCrestG = exp(-0.5 * z * z);
+        float peakScale = 0.95;
+        float deltaH = flowCrestAmp * peakScale * (flowCrestG - meanG);
+        flowThickness = clamp(1.0 + deltaH, 0.52, 2.05);
+        flowDHdu = -flowCrestAmp * peakScale * flowCrestG * z / sigma;
+        float nx = (p.x / pSize.x) * 2.0 - 1.0;
+        flowSlopeX = flowWave.z * flowCrestG * flowCrestAmp * 0.35 * sin(nx * 1.5707963);
     }
 
     float edgeAA = saturate(0.5 - d);
     float insideD = max(-d, 0.0);
     float opticalBoost = saturate(motionInfo.w);
-    float bevel = clamp(optical1.y * (1.0 + 0.28 * opticalBoost), 4.0, max(min(pHalf.x, pHalf.y) - 1.0, 4.0));
-    float refraction = max(optical1.z * (1.0 + 0.35 * opticalBoost), 0.0);
-    float dispersion = clamp(optical1.w * (1.0 + 0.25 * opticalBoost), 0.0, 10.0);
+    float baseBevel = optical1.y * (1.0 + 0.28 * opticalBoost);
+    float baseRefr = optical1.z * (1.0 + 0.35 * opticalBoost);
+    float baseDisp = optical1.w * (1.0 + 0.25 * opticalBoost);
+    if (flowActive) {
+        baseBevel *= clamp(flowThickness, 0.58, 1.85);
+        baseRefr *= clamp(flowThickness * (1.0 + 0.25 * flowCrestAmp * flowCrestG), 0.45, 2.45);
+        baseDisp *= clamp(0.65 + 0.55 * flowThickness + 0.30 * abs(flowDHdu) * 0.25, 0.45, 2.6);
+    }
+    float bevel = clamp(baseBevel, 4.0, max(min(pHalf.x, pHalf.y) - 1.0, 4.0));
+    float refraction = max(baseRefr, 0.0);
+    float dispersion = clamp(baseDisp, 0.0, 10.0);
     float blurPx = max(optical2.x, 0.0);
     float glareK = clamp(optical2.y, 0.0, 3.0);
     int tileCount = (int)clamp(optical2.z, 0.0, 64.0);
@@ -239,16 +294,16 @@ float4 ps_main(VSOut input) : SV_Target {
     float activeGlare = glareK;
     float activeTintOpacity = tintColor.a;
 
-    // 1. Panel outer squircle bevel.
+    // 1. Panel outer squircle bevel (includes curved meniscus front during Flow).
     if (insideD < bevel) {
         t = clamp(insideD / bevel, 0.0, 1.0);
         float2 opt = squircleOptics(t, refraction);
         mag = opt.x;
         nz = opt.y;
-        float gx = smoothRectSdf(p + float2(eps, 0.0), pHalf, pHalf, pRad)
-                 - smoothRectSdf(p - float2(eps, 0.0), pHalf, pHalf, pRad);
-        float gy = smoothRectSdf(p + float2(0.0, eps), pHalf, pHalf, pRad)
-                 - smoothRectSdf(p - float2(0.0, eps), pHalf, pHalf, pRad);
+        float gx = evalPanelSdf(p + float2(eps, 0.0), pHalf, pSize, pRad, true)
+                 - evalPanelSdf(p - float2(eps, 0.0), pHalf, pSize, pRad, true);
+        float gy = evalPanelSdf(p + float2(0.0, eps), pHalf, pSize, pRad, true)
+                 - evalPanelSdf(p - float2(0.0, eps), pHalf, pSize, pRad, true);
         float glen = max(length(float2(gx, gy)), 1e-4);
         grad = float2(gx, gy) / glen;
         activeDeflectPx = mag * bevel * (0.95 + 0.65 * refraction);
@@ -256,9 +311,10 @@ float4 ps_main(VSOut input) : SV_Target {
 
     // 2. Per-tile convex glass lens droplets with independent optical parameters,
     //    deforming border contour, and soft outer drop shadow.
-    float tBevelCfg = max(tileOptical1.x * (1.0 + 0.28 * opticalBoost), 4.0);
-    float tRefrCfg = max(tileOptical1.y * (1.0 + 0.35 * opticalBoost), 0.0);
-    float tDispCfg = clamp(tileOptical1.z * (1.0 + 0.25 * opticalBoost), 0.0, 10.0);
+    float tileFlowScale = flowActive ? lerp(1.0, flowThickness, 0.55) : 1.0;
+    float tBevelCfg = max(tileOptical1.x * (1.0 + 0.28 * opticalBoost) * clamp(tileFlowScale, 0.65, 1.75), 4.0);
+    float tRefrCfg = max(tileOptical1.y * (1.0 + 0.35 * opticalBoost) * clamp(tileFlowScale, 0.60, 1.90), 0.0);
+    float tDispCfg = clamp(tileOptical1.z * (1.0 + 0.25 * opticalBoost) * clamp(tileFlowScale, 0.65, 1.80), 0.0, 10.0);
     float tBlurCfg = max(tileOptical1.w, 0.0);
     float tGlareCfg = clamp(tileOptical2.x, 0.0, 3.0);
     float tTintCfg = clamp(tileOptical2.y, 0.0, 1.0);
@@ -485,17 +541,29 @@ float4 ps_main(VSOut input) : SV_Target {
     if (tileSdf >= 0.0 && tileSdf < 8.0) {
         tileShadow = smoothstep(8.0, 0.0, tileSdf) * 0.22;
     }
+    if (flowActive && flowParams.y < 0.999) {
+        float tileWet = smoothstep(-2.0, 14.0, p.y - flowFrontY);
+        tileAA *= tileWet;
+        tileShadow *= tileWet;
+    }
 
     // 3. Live motion-aware screen sampling + 6-band spectral dispersion.
     float2 mScale = max(motionInfo.yz, float2(0.01, 0.01));
-    float2 screenPos = panelRect.xy + pHalf + (p - pHalf) * mScale + float2(0.0, motionInfo.x);
+    float pivotY = (tileOptical2.z > 0.001) ? tileOptical2.z : 0.5;
+    float2 pivot = float2(pHalf.x, pSize.y * pivotY);
+    float2 screenPos = panelRect.xy + pivot + (p - pivot) * mScale + float2(0.0, motionInfo.x);
     float2 monSize = max(monitorInfo.zw, float2(1.0, 1.0));
-    float2 offsetPx = -grad * activeDeflectPx;
+    float2 waveDeflectPx = float2(0.0, 0.0);
+    if (flowActive && flowCrestAmp > 0.002) {
+        float waveStrength = clamp(optical1.z * 0.55 + 0.55, 0.4, 2.2) * smoothstep(0.0, 0.25, flowCrestAmp);
+        waveDeflectPx = float2(-flowSlopeX * 26.0, flowDHdu * 12.0 * flowThickness) * waveStrength;
+    }
+    float2 offsetPx = -grad * activeDeflectPx + waveDeflectPx;
     float spread = clamp(activeDispersion * 0.14, 0.0, 1.65);
 
     float3 col;
     bool fastSpectral = optical2.w > 0.5;
-    if (spread > 0.005 && activeDeflectPx > 0.25) {
+    if (spread > 0.005 && (activeDeflectPx > 0.25 || length(waveDeflectPx) > 0.35)) {
         col = sampleSpectral(screenPos, offsetPx, spread, activeBlur, fastSpectral);
     } else {
         float2 uvG = (screenPos + offsetPx - monitorInfo.xy) / monSize;
@@ -505,6 +573,18 @@ float4 ps_main(VSOut input) : SV_Target {
     // 4. Subtle crystal tint wash for panel backdrop.
     float tintA = clamp(activeTintOpacity * 0.30, 0.0, 0.45);
     col = lerp(col, tintColor.rgb, tintA);
+
+    // 4b. Rolling wave-crest specular Fresnel caustic & advancing meniscus lip glint.
+    if (flowActive && flowCrestAmp > 0.002) {
+        float crestHighlight = pow(saturate(abs(flowDHdu) * 0.35 + flowCrestG * 0.65), 1.8)
+                             * flowCrestAmp
+                             * clamp(0.32 + 0.48 * activeGlare, 0.12, 0.90);
+        col = lerp(col, float3(0.95, 0.98, 1.0), saturate(crestHighlight * 0.26));
+        if (flowParams.y < 0.999) {
+            float meniscusLip = saturate(1.0 - max(p.y - flowFrontY, 0.0) / 14.0) * flowWave.z;
+            col = lerp(col, float3(1.0, 1.0, 1.0), meniscusLip * 0.30);
+        }
+    }
 
     // 5. Schlick Fresnel grazing reflectance + dual opposing glare (-42° / +138°) for panel.
     if (localInside < localBevel) {
@@ -599,6 +679,8 @@ pub(super) struct GlassParamsCbuf {
     pub motion_info: [f32; 4],
     pub drag_bounds: [f32; 4],
     pub drag_params: [f32; 4],
+    pub flow_params: [f32; 4],
+    pub flow_wave: [f32; 4],
 }
 
 #[repr(C)]

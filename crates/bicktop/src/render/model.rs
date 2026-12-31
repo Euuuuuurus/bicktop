@@ -221,16 +221,88 @@ pub(crate) fn draw_model_to_target(
     } else {
         false
     };
+    let motion = backdrop_motion(model);
+    let flow_clip = motion.flow.active && motion.flow.front_u < 0.999;
+    let flow_pushed = if flow_clip {
+        let h = model.height as f32;
+        let front_y = (1.0 - motion.flow.front_u) * h;
+        let fade_px = (36.0 * model.scale.max(0.75)).max(8.0);
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: fade(color(255, 255, 255), 0.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: color(255, 255, 255),
+            },
+        ];
+        let brush = unsafe {
+            target
+                .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .and_then(|collection| {
+                    target.CreateLinearGradientBrush(
+                        &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                            startPoint: Vector2::new(0.0, front_y),
+                            endPoint: Vector2::new(0.0, front_y + fade_px),
+                        },
+                        None,
+                        &collection,
+                    )
+                })
+        }
+        .map_err(|error| format!("创建流入渐变遮罩失败：{error}"))?;
+        let opacity_brush: windows::Win32::Graphics::Direct2D::ID2D1Brush = brush
+            .cast()
+            .map_err(|error| format!("转换流入渐变遮罩失败：{error}"))?;
+        let params = D2D1_LAYER_PARAMETERS {
+            contentBounds: rect(0.0, (front_y - 4.0).max(0.0), model.width as f32, h),
+            geometricMask: ManuallyDrop::new(None),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: ManuallyDrop::new(Some(opacity_brush)),
+            layerOptions: D2D1_LAYER_OPTIONS_NONE,
+        };
+        // SAFETY: `target` is inside BeginDraw/EndDraw and `flow_mask_layer` is distinct from `window_mask_layer`.
+        unsafe {
+            target.PushLayer(&params, &resources.flow_mask_layer);
+            let _ = ManuallyDrop::into_inner(params.geometricMask);
+            let _ = ManuallyDrop::into_inner(params.opacityBrush);
+        }
+        true
+    } else {
+        false
+    };
+    let carry_y = if flow_pushed {
+        (1.0 - motion.flow.front_u) * 14.0 * model.scale.max(0.75)
+    } else {
+        0.0
+    };
+    if carry_y.abs() > 0.01 {
+        unsafe {
+            target.SetTransform(&Matrix3x2::translation(0.0, carry_y));
+        }
+    }
     let draw_result = {
         let mut painter = Painter::new(target, text, resources, model);
         painter.draw(model)
     };
+    if carry_y.abs() > 0.01 {
+        unsafe {
+            target.SetTransform(&Matrix3x2::identity());
+        }
+    }
+    if flow_pushed {
+        // SAFETY: Balances the flow PushLayer call above on every path.
+        unsafe { target.PopLayer() };
+    }
     if mask_pushed {
         // SAFETY: Balances the PushLayer call above on every path.
         unsafe { target.PopLayer() };
     }
     draw_result?;
-    Ok(backdrop_motion(model))
+    Ok(motion)
 }
 
 pub(crate) fn current_window_motion(app: &App) -> BackdropMotion {
@@ -238,6 +310,7 @@ pub(crate) fn current_window_motion(app: &App) -> BackdropMotion {
         app.animation_kind,
         app.animation_progress(),
         app.settings.start_animation,
+        app.settings.background_effect,
         app.settings.run_mode,
         app.height.max(1) as u32,
     )
@@ -248,6 +321,7 @@ pub(crate) fn start_motion_at_zero(app: &App) -> BackdropMotion {
         AnimationKind::StartOpen,
         0.0,
         app.settings.start_animation,
+        app.settings.background_effect,
         app.settings.run_mode,
         app.height.max(1) as u32,
     )
@@ -258,6 +332,7 @@ pub(crate) fn end_motion_for_close(app: &App) -> BackdropMotion {
         AnimationKind::StartClose,
         1.0,
         app.settings.start_animation,
+        app.settings.background_effect,
         app.settings.run_mode,
         app.height.max(1) as u32,
     )
@@ -268,15 +343,37 @@ pub(crate) fn start_window_motion(model: &RenderModel<'_>) -> BackdropMotion {
         model.animation_kind,
         model.animation_progress,
         model.settings.start_animation,
+        model.settings.background_effect,
         model.settings.run_mode,
         model.height,
     )
+}
+
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0).max(1e-5)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn compute_flow_mean_g(front_u: f32, crest_u: f32, crest_sigma: f32) -> f32 {
+    let hi = front_u.clamp(0.08, 1.0);
+    let sigma = crest_sigma.max(0.06);
+    let mut sum = 0.0_f32;
+    const SAMPLES: usize = 9;
+    for i in 0..SAMPLES {
+        let frac = i as f32 / (SAMPLES - 1) as f32;
+        let u = frac * hi;
+        let z = (u - crest_u) / sigma;
+        sum += (-0.5 * z * z).exp();
+    }
+    sum / SAMPLES as f32
 }
 
 fn compute_window_motion(
     animation_kind: AnimationKind,
     animation_progress: f32,
     start_animation: bicktop_core::StartAnimation,
+    background_effect: bicktop_core::BackgroundEffect,
     run_mode: bicktop_core::RunMode,
     height: u32,
 ) -> BackdropMotion {
@@ -291,10 +388,13 @@ fn compute_window_motion(
                 scale_y: 1.0,
                 opacity: 0.0,
                 optical_boost: 0.0,
+                pivot_y: 0.5,
+                flow: FlowWaveMotion::INACTIVE,
             };
         }
         return BackdropMotion::IDENTITY;
     }
+    let effective = start_animation.effective_for(background_effect);
     let t = animation_progress.clamp(0.0, 1.0);
     let (eased, opacity) = match animation_kind {
         AnimationKind::StartOpen => {
@@ -307,13 +407,15 @@ fn compute_window_motion(
         }
         _ => (1.0, 1.0),
     };
-    match start_animation {
+    match effective {
         bicktop_core::StartAnimation::Slide => BackdropMotion {
             offset_y: (1.0 - eased) * (height as f32 * 0.14).clamp(48.0, 140.0),
             scale_x: 1.0,
             scale_y: 1.0,
             opacity,
             optical_boost: 0.0,
+            pivot_y: 0.5,
+            flow: FlowWaveMotion::INACTIVE,
         },
         bicktop_core::StartAnimation::Fade => BackdropMotion {
             offset_y: 0.0,
@@ -321,6 +423,8 @@ fn compute_window_motion(
             scale_y: 1.0,
             opacity,
             optical_boost: 0.0,
+            pivot_y: 0.5,
+            flow: FlowWaveMotion::INACTIVE,
         },
         bicktop_core::StartAnimation::Scale => {
             let s = 0.88 + 0.12 * eased;
@@ -330,37 +434,121 @@ fn compute_window_motion(
                 scale_y: s,
                 opacity,
                 optical_boost: 0.0,
+                pivot_y: 0.5,
+                flow: FlowWaveMotion::INACTIVE,
             }
         }
         bicktop_core::StartAnimation::Spring => {
-            let slide_dist = (height as f32 * 0.14).clamp(48.0, 140.0);
+            let slide_dist = (height as f32 * 0.16).clamp(60.0, 140.0);
             if animation_kind == AnimationKind::StartOpen {
-                // Elastic slide: upward acceleration stretches vertically,
-                // arrival braking compresses slightly, then settles to rest.
-                let deform = (1.0 - t) * (-1.1 * t).exp() * (9.8 * t).sin();
-                let overshoot = (1.0 - t) * (-2.6 * t).exp() * (7.2 * t).sin() * 8.0;
+                // Bottom-anchored 3-phase elastic slide: 冲入 (launch stretch) ->
+                // 刹车 (braking compression) -> 回正 (elastic settle rebound).
+                let u_arr = (t / 0.36).min(1.0);
+                let offset_y = (1.0 - u_arr).powf(2.4) * slide_dist;
+                let launch = 0.052 * (-((t - 0.17) / 0.108).powi(2)).exp();
+                let brake = -0.038 * (-((t - 0.48) / 0.115).powi(2)).exp();
+                let rebound = 0.009 * (-((t - 0.75) / 0.105).powi(2)).exp();
+                let tail = 1.0 - smoothstep(0.86, 1.0, t);
+                let strain = (launch + brake + rebound) * tail;
+                let scale_y = 1.0 + strain;
+                let scale_x = 1.0 / scale_y.sqrt();
+                let op_u = (t / 0.22).min(1.0);
+                let spring_opacity = 1.0 - (1.0 - op_u).powi(2);
                 BackdropMotion {
-                    offset_y: (1.0 - eased) * slide_dist - overshoot,
-                    scale_x: 1.0 - 0.065 * deform,
-                    scale_y: 1.0 + 0.115 * deform,
-                    opacity,
-                    optical_boost: (deform.abs() * 1.5).clamp(0.0, 1.0),
+                    offset_y,
+                    scale_x,
+                    scale_y,
+                    opacity: spring_opacity,
+                    optical_boost: (strain.abs() * 16.0).clamp(0.0, 1.0),
+                    pivot_y: 1.0,
+                    flow: FlowWaveMotion::INACTIVE,
                 }
             } else {
-                // Brief braking anticipation squash, then downward acceleration stretch.
-                let anticipate = if t < 0.22 {
-                    (t / 0.22 * std::f32::consts::PI).sin()
-                } else {
-                    0.0
-                };
-                let accel = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
-                let accel_sq = accel * accel;
+                // Brief press-down anticipation, then downward whip stretch.
+                let antic = -0.022 * (-((t - 0.12) / 0.085).powi(2)).exp();
+                let u_down = ((t - 0.18) / 0.82).clamp(0.0, 1.0);
+                let offset_y = u_down.powf(2.3) * slide_dist;
+                let whip = 0.050 * u_down.powf(1.5);
+                let strain = antic + whip;
+                let scale_y = 1.0 + strain;
+                let scale_x = 1.0 / scale_y.sqrt();
+                let inv = 1.0 - t;
                 BackdropMotion {
-                    offset_y: (1.0 - eased) * slide_dist - 4.0 * anticipate,
-                    scale_x: 1.0 + 0.022 * anticipate - 0.045 * accel_sq,
-                    scale_y: 1.0 - 0.032 * anticipate + 0.075 * accel_sq,
-                    opacity,
-                    optical_boost: (anticipate * 0.6 + accel_sq * 0.8).clamp(0.0, 1.0),
+                    offset_y,
+                    scale_x,
+                    scale_y,
+                    opacity: inv * inv,
+                    optical_boost: (strain.abs() * 14.0).clamp(0.0, 1.0),
+                    pivot_y: 1.0,
+                    flow: FlowWaveMotion::INACTIVE,
+                }
+            }
+        }
+        bicktop_core::StartAnimation::Flow => {
+            if animation_kind == AnimationKind::StartOpen {
+                let (front_u, crest_u, crest_sigma, crest_amp, meniscus_amp) = if t <= 0.56 {
+                    // Phase 1: wave surges upward and crest builds volume/height.
+                    let f = (t / 0.56).clamp(0.0, 1.0);
+                    let front_u = 1.0 - (1.0 - f).powf(2.35);
+                    let crest_u = (front_u - 0.105 * f.sqrt()).max(0.0);
+                    let crest_sigma = 0.125 + 0.015 * f;
+                    let crest_amp = 0.22 + 0.78 * smoothstep(0.0, 0.54, t);
+                    let meniscus_amp = 1.0 - smoothstep(0.76, 1.0, front_u);
+                    (front_u, crest_u, crest_sigma, crest_amp, meniscus_amp)
+                } else {
+                    // Phase 2: crest hits top edge and spreads backward until flat.
+                    let s = ((t - 0.56) / 0.44).clamp(0.0, 1.0);
+                    let se = 1.0 - (1.0 - s).powf(2.15);
+                    let crest_u = 0.895 - 0.46 * se;
+                    let crest_sigma = 0.14 + 0.54 * se;
+                    let crest_amp = (1.0 - se).powf(1.55) * (1.0 - smoothstep(0.90, 1.0, s));
+                    (1.0, crest_u, crest_sigma, crest_amp, 0.0)
+                };
+                let mean_g = compute_flow_mean_g(front_u, crest_u, crest_sigma);
+                BackdropMotion {
+                    offset_y: 0.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    opacity: smoothstep(0.0, 0.10, t),
+                    optical_boost: (crest_amp * 0.45).clamp(0.0, 1.0),
+                    pivot_y: 1.0,
+                    flow: FlowWaveMotion {
+                        active: true,
+                        front_u,
+                        crest_u,
+                        crest_sigma,
+                        crest_amp,
+                        mean_g,
+                        meniscus_amp,
+                        phase: t,
+                    },
+                }
+            } else {
+                // Reverse drain back into the taskbar with a modest trailing crest.
+                let front_u = (1.0 - t.powf(1.85)).clamp(0.0, 1.0);
+                let crest_u = (front_u - 0.09 * front_u).max(0.0);
+                let crest_sigma = 0.14 + 0.08 * (1.0 - front_u);
+                let crest_amp = 0.65 * (t * std::f32::consts::PI).sin().max(0.0);
+                let meniscus_amp =
+                    (1.0 - smoothstep(0.85, 1.0, front_u)) * smoothstep(0.0, 0.15, front_u);
+                let mean_g = compute_flow_mean_g(front_u, crest_u, crest_sigma);
+                BackdropMotion {
+                    offset_y: 0.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    opacity: (1.0 - smoothstep(0.70, 1.0, t)).clamp(0.0, 1.0),
+                    optical_boost: (crest_amp * 0.35).clamp(0.0, 1.0),
+                    pivot_y: 1.0,
+                    flow: FlowWaveMotion {
+                        active: true,
+                        front_u,
+                        crest_u,
+                        crest_sigma,
+                        crest_amp,
+                        mean_g,
+                        meniscus_amp,
+                        phase: t,
+                    },
                 }
             }
         }
@@ -626,5 +814,121 @@ impl<'a> RenderModel<'a> {
             ),
             PRESS_SHADOW_STRENGTH * (1.0 - progress),
         )
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn spring_open_is_bottom_anchored_with_launch_brake_rebound_settle() {
+        let m_launch = compute_window_motion(
+            AnimationKind::StartOpen,
+            0.17,
+            bicktop_core::StartAnimation::Spring,
+            bicktop_core::BackgroundEffect::Acrylic,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        let m_brake = compute_window_motion(
+            AnimationKind::StartOpen,
+            0.48,
+            bicktop_core::StartAnimation::Spring,
+            bicktop_core::BackgroundEffect::Acrylic,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        let m_rebound = compute_window_motion(
+            AnimationKind::StartOpen,
+            0.75,
+            bicktop_core::StartAnimation::Spring,
+            bicktop_core::BackgroundEffect::Acrylic,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        let m_end = compute_window_motion(
+            AnimationKind::StartOpen,
+            1.0,
+            bicktop_core::StartAnimation::Spring,
+            bicktop_core::BackgroundEffect::Acrylic,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        assert_eq!(m_launch.pivot_y, 1.0);
+        assert!(m_launch.scale_y > 1.03 && m_launch.scale_x < 0.99);
+        assert!(m_brake.offset_y == 0.0);
+        assert!(m_brake.scale_y < 0.98 && m_brake.scale_x > 1.01);
+        assert!(m_rebound.scale_y > 1.003);
+        assert!((m_end.offset_y).abs() < 1e-4);
+        assert!((m_end.scale_x - 1.0).abs() < 1e-4);
+        assert!((m_end.scale_y - 1.0).abs() < 1e-4);
+        assert!((m_end.opacity - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn flow_wave_conserves_volume_grows_crest_then_spreads_backward_flat() {
+        let p_early = compute_window_motion(
+            AnimationKind::StartOpen,
+            0.15,
+            bicktop_core::StartAnimation::Flow,
+            bicktop_core::BackgroundEffect::Liquid,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        let p_peak = compute_window_motion(
+            AnimationKind::StartOpen,
+            0.50,
+            bicktop_core::StartAnimation::Flow,
+            bicktop_core::BackgroundEffect::Liquid,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        let p_backwash = compute_window_motion(
+            AnimationKind::StartOpen,
+            0.80,
+            bicktop_core::StartAnimation::Flow,
+            bicktop_core::BackgroundEffect::Liquid,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        let p_end = compute_window_motion(
+            AnimationKind::StartOpen,
+            1.0,
+            bicktop_core::StartAnimation::Flow,
+            bicktop_core::BackgroundEffect::Liquid,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        assert!(p_early.flow.active && p_peak.flow.active && p_backwash.flow.active);
+        assert!(p_peak.flow.front_u > p_early.flow.front_u);
+        assert!(p_peak.flow.crest_amp > p_early.flow.crest_amp);
+        assert!(p_backwash.flow.crest_u < p_peak.flow.crest_u);
+        assert!(p_backwash.flow.crest_sigma > p_peak.flow.crest_sigma);
+        assert_eq!(p_end.flow.crest_amp, 0.0);
+
+        // Verify volume conservation integral over the wetted liquid region.
+        for sample in [p_early.flow, p_peak.flow, p_backwash.flow] {
+            let hi = sample.front_u.clamp(0.08, 1.0);
+            let mut sum = 0.0_f32;
+            for i in 0..9 {
+                let u = (i as f32 / 8.0) * hi;
+                let z = (u - sample.crest_u) / sample.crest_sigma.max(0.06);
+                sum += (-0.5 * z * z).exp() - sample.mean_g;
+            }
+            assert!((sum / 9.0).abs() < 0.02);
+        }
+
+        // Non-liquid material gracefully falls back to Slide (no flow wave).
+        let fallback = compute_window_motion(
+            AnimationKind::StartOpen,
+            0.40,
+            bicktop_core::StartAnimation::Flow,
+            bicktop_core::BackgroundEffect::Acrylic,
+            bicktop_core::RunMode::Start,
+            720,
+        );
+        assert!(!fallback.flow.active);
+        assert_eq!(fallback.pivot_y, 0.5);
     }
 }

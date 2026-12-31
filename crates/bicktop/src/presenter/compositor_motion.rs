@@ -47,6 +47,7 @@ pub(crate) struct CompositorMotionParams {
     pub to_scale_x: f32,
     pub to_scale_y: f32,
     pub to_opacity: f32,
+    pub pivot_y: f32,
 }
 
 /// Static 1-frame white rounded-rect alpha mask uploaded via a composition
@@ -252,9 +253,14 @@ pub(super) fn start_root_animation(
     notify_hwnd: HWND,
     generation: usize,
 ) -> Result<bool> {
+    let pivot_y = if params.pivot_y > 0.001 {
+        params.pivot_y
+    } else {
+        0.5
+    };
     root.SetCenterPoint(Vector3 {
         x: panel_size.0 as f32 * 0.5,
-        y: panel_size.1 as f32 * 0.5,
+        y: panel_size.1 as f32 * pivot_y,
         z: 0.0,
     })?;
     if params.animation == StartAnimation::None || params.duration_ms == 0 {
@@ -288,15 +294,15 @@ pub(super) fn start_root_animation(
     let opacity_name = windows::core::HSTRING::from("Opacity");
 
     if params.animation == StartAnimation::Spring && params.opening {
-        // Elastic slide on DWM compositor: upward acceleration stretch,
-        // arrival braking compression, and smooth inertial settle.
-        let accel_ease = compositor.CreateCubicBezierEasingFunction(
-            Vector2 { x: 0.16, y: 1.0 },
-            Vector2 { x: 0.30, y: 1.0 },
+        // Bottom-anchored 3-phase elastic slide: 冲入 (launch stretch) ->
+        // 刹车 (braking compression) -> 回正 (elastic settle rebound).
+        let launch_ease = compositor.CreateCubicBezierEasingFunction(
+            Vector2 { x: 0.18, y: 0.88 },
+            Vector2 { x: 0.32, y: 1.0 },
         )?;
-        let settle_ease = compositor.CreateCubicBezierEasingFunction(
-            Vector2 { x: 0.45, y: 0.0 },
-            Vector2 { x: 0.55, y: 1.0 },
+        let smooth_ease = compositor.CreateCubicBezierEasingFunction(
+            Vector2 { x: 0.42, y: 0.0 },
+            Vector2 { x: 0.58, y: 1.0 },
         )?;
         let off_anim = compositor.CreateVector3KeyFrameAnimation()?;
         off_anim.SetDuration(dur)?;
@@ -310,31 +316,21 @@ pub(super) fn start_root_animation(
             },
         )?;
         off_anim.InsertKeyFrameWithEasingFunction(
-            0.42,
+            0.36,
             Vector3 {
                 x: base_offset.0,
-                y: base_offset.1 - 6.0,
+                y: base_offset.1 + params.to_offset_y,
                 z: 0.0,
             },
-            &accel_ease,
+            &launch_ease,
         )?;
-        off_anim.InsertKeyFrameWithEasingFunction(
-            0.74,
-            Vector3 {
-                x: base_offset.0,
-                y: base_offset.1 + 1.5,
-                z: 0.0,
-            },
-            &settle_ease,
-        )?;
-        off_anim.InsertKeyFrameWithEasingFunction(
+        off_anim.InsertKeyFrame(
             1.0,
             Vector3 {
                 x: base_offset.0,
                 y: base_offset.1 + params.to_offset_y,
                 z: 0.0,
             },
-            &settle_ease,
         )?;
         root.StartAnimation(&offset_name, &off_anim)?;
 
@@ -344,38 +340,46 @@ pub(super) fn start_root_animation(
         sc_anim.InsertKeyFrame(
             0.0,
             Vector3 {
-                x: 1.0,
-                y: 1.0,
+                x: 0.996,
+                y: 1.008,
                 z: 1.0,
             },
         )?;
-        // Upward acceleration stretch -> braking arrival squash -> rebound -> rest.
         sc_anim.InsertKeyFrameWithEasingFunction(
-            0.18,
+            0.17,
             Vector3 {
-                x: 0.955,
-                y: 1.080,
+                x: 0.975,
+                y: 1.052,
                 z: 1.0,
             },
-            &accel_ease,
+            &launch_ease,
+        )?;
+        sc_anim.InsertKeyFrameWithEasingFunction(
+            0.33,
+            Vector3 {
+                x: 1.000,
+                y: 1.000,
+                z: 1.0,
+            },
+            &smooth_ease,
         )?;
         sc_anim.InsertKeyFrameWithEasingFunction(
             0.48,
             Vector3 {
-                x: 1.022,
-                y: 0.964,
+                x: 1.020,
+                y: 0.962,
                 z: 1.0,
             },
-            &settle_ease,
+            &smooth_ease,
         )?;
         sc_anim.InsertKeyFrameWithEasingFunction(
-            0.78,
+            0.75,
             Vector3 {
-                x: 0.994,
-                y: 1.010,
+                x: 0.9955,
+                y: 1.009,
                 z: 1.0,
             },
-            &settle_ease,
+            &smooth_ease,
         )?;
         sc_anim.InsertKeyFrameWithEasingFunction(
             1.0,
@@ -384,10 +388,26 @@ pub(super) fn start_root_animation(
                 y: 1.0,
                 z: 1.0,
             },
-            &settle_ease,
+            &smooth_ease,
         )?;
         root.StartAnimation(&scale_name, &sc_anim)?;
+
+        let op_anim = compositor.CreateScalarKeyFrameAnimation()?;
+        op_anim.SetDuration(dur)?;
+        op_anim.SetStopBehavior(AnimationStopBehavior::SetToFinalValue)?;
+        op_anim.InsertKeyFrame(0.0, params.from_opacity.clamp(0.0, 1.0))?;
+        op_anim.InsertKeyFrameWithEasingFunction(0.22, 1.0, &launch_ease)?;
+        op_anim.InsertKeyFrame(1.0, params.to_opacity.clamp(0.0, 1.0))?;
+        root.StartAnimation(&opacity_name, &op_anim)?;
     } else if params.animation == StartAnimation::Spring && !params.opening {
+        let whip_ease = compositor.CreateCubicBezierEasingFunction(
+            Vector2 { x: 0.55, y: 0.0 },
+            Vector2 { x: 0.85, y: 0.35 },
+        )?;
+        let smooth_ease = compositor.CreateCubicBezierEasingFunction(
+            Vector2 { x: 0.42, y: 0.0 },
+            Vector2 { x: 0.58, y: 1.0 },
+        )?;
         let off_anim = compositor.CreateVector3KeyFrameAnimation()?;
         off_anim.SetDuration(dur)?;
         off_anim.SetStopBehavior(AnimationStopBehavior::SetToFinalValue)?;
@@ -400,10 +420,10 @@ pub(super) fn start_root_animation(
             },
         )?;
         off_anim.InsertKeyFrame(
-            0.18,
+            0.20,
             Vector3 {
                 x: base_offset.0,
-                y: base_offset.1 - 4.0,
+                y: base_offset.1,
                 z: 0.0,
             },
         )?;
@@ -414,7 +434,7 @@ pub(super) fn start_root_animation(
                 y: base_offset.1 + params.to_offset_y,
                 z: 0.0,
             },
-            &ease,
+            &whip_ease,
         )?;
         root.StartAnimation(&offset_name, &off_anim)?;
 
@@ -429,24 +449,32 @@ pub(super) fn start_root_animation(
                 z: 1.0,
             },
         )?;
-        sc_anim.InsertKeyFrame(
-            0.20,
+        sc_anim.InsertKeyFrameWithEasingFunction(
+            0.18,
             Vector3 {
-                x: 1.022,
-                y: 0.968,
+                x: 1.012,
+                y: 0.976,
                 z: 1.0,
             },
+            &smooth_ease,
         )?;
         sc_anim.InsertKeyFrameWithEasingFunction(
             1.0,
             Vector3 {
-                x: 0.955,
-                y: 1.075,
+                x: 0.976,
+                y: 1.050,
                 z: 1.0,
             },
-            &ease,
+            &whip_ease,
         )?;
         root.StartAnimation(&scale_name, &sc_anim)?;
+
+        let op_anim = compositor.CreateScalarKeyFrameAnimation()?;
+        op_anim.SetDuration(dur)?;
+        op_anim.SetStopBehavior(AnimationStopBehavior::SetToFinalValue)?;
+        op_anim.InsertKeyFrame(0.0, params.from_opacity.clamp(0.0, 1.0))?;
+        op_anim.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease)?;
+        root.StartAnimation(&opacity_name, &op_anim)?;
     } else {
         if (params.from_offset_y - params.to_offset_y).abs() > 0.1 {
             let off_anim = compositor.CreateVector3KeyFrameAnimation()?;
@@ -511,12 +539,14 @@ pub(super) fn start_root_animation(
         }
     }
 
-    let op_anim = compositor.CreateScalarKeyFrameAnimation()?;
-    op_anim.SetDuration(dur)?;
-    op_anim.SetStopBehavior(AnimationStopBehavior::SetToFinalValue)?;
-    op_anim.InsertKeyFrame(0.0, params.from_opacity.clamp(0.0, 1.0))?;
-    op_anim.InsertKeyFrameWithEasingFunction(1.0, params.to_opacity.clamp(0.0, 1.0), &ease)?;
-    root.StartAnimation(&opacity_name, &op_anim)?;
+    if params.animation != StartAnimation::Spring {
+        let op_anim = compositor.CreateScalarKeyFrameAnimation()?;
+        op_anim.SetDuration(dur)?;
+        op_anim.SetStopBehavior(AnimationStopBehavior::SetToFinalValue)?;
+        op_anim.InsertKeyFrame(0.0, params.from_opacity.clamp(0.0, 1.0))?;
+        op_anim.InsertKeyFrameWithEasingFunction(1.0, params.to_opacity.clamp(0.0, 1.0), &ease)?;
+        root.StartAnimation(&opacity_name, &op_anim)?;
+    }
 
     let hwnd_raw = notify_hwnd.0 as isize;
     if hwnd_raw != 0 {

@@ -190,6 +190,28 @@ pub(super) fn is_live_liquid_glass_active(app: &App) -> bool {
         && crate::start_mode::is_visible()
 }
 
+fn start_open_duration_ms(settings: &Settings) -> u32 {
+    match settings
+        .start_animation
+        .effective_for(settings.background_effect)
+    {
+        bicktop_core::StartAnimation::Flow => 460,
+        bicktop_core::StartAnimation::Spring => 360,
+        _ => 260,
+    }
+}
+
+fn start_close_duration_ms(settings: &Settings) -> u32 {
+    match settings
+        .start_animation
+        .effective_for(settings.background_effect)
+    {
+        bicktop_core::StartAnimation::Flow => 260,
+        bicktop_core::StartAnimation::Spring => 220,
+        _ => 190,
+    }
+}
+
 fn try_launch_compositor_motion(
     hwnd: HWND,
     app: &mut App,
@@ -211,8 +233,12 @@ fn try_launch_compositor_motion(
     } else {
         render::end_motion_for_close(app)
     };
+    let effective_anim = app
+        .settings
+        .start_animation
+        .effective_for(app.settings.background_effect);
     let params = crate::presenter::compositor_motion::CompositorMotionParams {
-        animation: app.settings.start_animation,
+        animation: effective_anim,
         opening,
         duration_ms: app.animation_duration_ms,
         from_offset_y: from_motion.offset_y,
@@ -223,6 +249,7 @@ fn try_launch_compositor_motion(
         to_scale_x: to_motion.scale_x,
         to_scale_y: to_motion.scale_y,
         to_opacity: to_motion.opacity,
+        pivot_y: from_motion.pivot_y,
     };
     app.compositor_motion_generation = app.compositor_motion_generation.wrapping_add(1);
     let generation = app.compositor_motion_generation;
@@ -266,7 +293,8 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
     app.windows_search_pending = false;
     app.motion_surface_clean = false;
     frame_stats::reset_clock();
-    app.begin_animation(AnimationKind::StartOpen, 260);
+    let open_ms = start_open_duration_ms(&app.settings);
+    app.begin_animation(AnimationKind::StartOpen, open_ms);
     // Ensure presenter and pre-render ONE clean content frame before ShowWindow.
     let width = app.width.max(1) as u32;
     let height = app.height.max(1) as u32;
@@ -322,7 +350,8 @@ pub(super) fn show_start_popup(hwnd: HWND, app: &mut App) {
     frame_stats::reset_clock();
     if !try_launch_compositor_motion(hwnd, app, true, from_motion) {
         app.compositor_motion_active = false;
-        app.begin_animation(AnimationKind::StartOpen, 260);
+        let open_ms = start_open_duration_ms(&app.settings);
+        app.begin_animation(AnimationKind::StartOpen, open_ms);
     }
     update_diagnostic_title(hwnd, app);
     sync_animation_timers(hwnd, app);
@@ -336,7 +365,8 @@ pub(super) fn hide_start_popup(hwnd: HWND, app: &mut App) {
     let from_motion = render::current_window_motion(app);
     let opening = crate::start_mode::cancel_hide_for_refresh();
     if opening {
-        app.begin_animation(AnimationKind::StartOpen, 260);
+        let open_ms = start_open_duration_ms(&app.settings);
+        app.begin_animation(AnimationKind::StartOpen, open_ms);
     } else {
         if !app
             .window_presenter
@@ -346,7 +376,8 @@ pub(super) fn hide_start_popup(hwnd: HWND, app: &mut App) {
             shadow::hide_shadow();
         }
         crate::start_mode::begin_hide();
-        app.begin_animation(AnimationKind::StartClose, 190);
+        let close_ms = start_close_duration_ms(&app.settings);
+        app.begin_animation(AnimationKind::StartClose, close_ms);
     }
     if !app.animation_active() {
         finish_start_exit_if_ready(hwnd, app);
